@@ -1,0 +1,532 @@
+'use client'
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type FormHTMLAttributes,
+  type ReactNode
+} from 'react'
+import type { z } from 'zod'
+
+import { formatZodErrors } from '@/lib/zod-errors'
+import { FormProvider } from './FormContext'
+import type {
+  FormError,
+  FormErrorEvent,
+  FormErrorWithId,
+  FormInputEvent,
+  FormState,
+  FormSubmitEvent,
+  FormValidateEvent,
+  FormValidateTrigger,
+  ValidateResult
+} from './types'
+
+const DEFAULT_VALIDATE_ON: FormInputEvent[] = ['input', 'blur', 'change']
+
+export interface FormSlotProps {
+  errors: FormErrorWithId[]
+  loading: boolean
+}
+
+/* ======================
+        Types
+====================== */
+
+export type FormProps<Schema extends z.ZodObject = z.ZodObject> = Omit<
+  FormHTMLAttributes<HTMLFormElement>,
+  'onSubmit' | 'onError' | 'children'
+> & {
+  /** Zod schema the form state is validated against. */
+  schema: Schema
+  /** Form values, owned by the parent — the form only reads them. */
+  state: FormState<Schema>
+  /**
+   * Input events that trigger validation.
+   * `input` = every keystroke (debounced, only after the field has been blurred);
+   * `blur` = leaving a field; `change` = the native commit event (modified field,
+   * on blur or Enter); `focus` = entering a field. Submit always validates.
+   */
+  validateOn?: FormInputEvent[]
+  /** Debounce in ms applied to validation triggered by keystrokes. */
+  validateOnInputDelay?: number
+  /** Also validate on `input` before the field has been blurred (Nuxt's eagerValidation). */
+  eagerValidation?: boolean
+  /** Disable inputs and ignore validation events while an async `onSubmit` is running. */
+  loadingAuto?: boolean
+  disabled?: boolean
+  onSubmit?: (event: FormSubmitEvent<z.output<Schema>>) => void | Promise<void>
+  onError?: (event: FormErrorEvent) => void
+  /** Fires after every schema run, field-level or full-form. Useful for logging. */
+  onValidate?: (event: FormValidateEvent) => void
+  children?: ReactNode | ((props: FormSlotProps) => ReactNode)
+}
+
+type ValidateOptions = {
+  name?: string | string[]
+  trigger?: FormValidateTrigger
+}
+
+/* ======================
+
+====================== */
+
+function toNames(name?: string | string[]): string[] | null {
+  if (!name) return null
+  return Array.isArray(name) ? name : [name]
+}
+
+function matchesNames(key: string, names: string[] | null) {
+  if (!names) return true
+  return names.some((name) => key === name || key.startsWith(`${name}.`))
+}
+
+/* ========================================================================
+
+======================================================================== */
+
+export const Form = <Schema extends z.ZodObject = z.ZodObject>({
+  id,
+  schema,
+  state,
+  validateOn = DEFAULT_VALIDATE_ON,
+  validateOnInputDelay = 300,
+  eagerValidation = false,
+  loadingAuto = true,
+  disabled = false,
+  onSubmit,
+  onError,
+  onValidate,
+  children,
+
+  ...formProps
+}: FormProps<Schema>) => {
+  const autoId = useId()
+  // Passed into form, but also given to FormProvider and then passed to contextValue.
+  const formId = id ?? `form-${autoId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+
+  // Passed to <form> then used to build the programmatic submit function.
+  const formRef = useRef<HTMLFormElement>(null)
+
+  /* ======================
+          latest
+  ====================== */
+  // Latest props, read from timers and async handlers so they never see stale values.
+
+  const latest = useRef({
+    schema,
+    state,
+    validateOn,
+    validateOnInputDelay,
+    eagerValidation,
+    loadingAuto,
+    onSubmit,
+    onError,
+    onValidate
+  })
+
+  /* ======================
+        useEffect()
+  ====================== */
+  // Runs on every render.
+
+  useEffect(() => {
+    latest.current = {
+      schema,
+      state,
+      validateOn,
+      validateOnInputDelay,
+      eagerValidation,
+      loadingAuto,
+      onSubmit,
+      onError,
+      onValidate
+    }
+  })
+
+  /* ======================
+        Field Tracking
+  ====================== */
+
+  const touchedRef = useRef(new Set<string>())
+  const blurredRef = useRef(new Set<string>())
+  const dirtyRef = useRef(new Set<string>())
+  const dirtyStampsRef = useRef(new Map<string, number>())
+  const stampRef = useRef(0)
+
+  // Setter used by trackField function. State passed to FormProvider
+  const [touchedFields, setTouchedFields] = useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+
+  // Setter used by trackField function. State passed to FormProvider
+  const [blurredFields, setBlurredFields] = useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  // Setter used by trackField() and handleSubmit(). State passed to FormProvider
+  const [dirtyFields, setDirtyFields] = useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+
+  // Called by the notify() function.
+  const trackField = useCallback(
+    (name: string, kind: 'touched' | 'blurred' | 'dirty') => {
+      const ref =
+        kind === 'touched'
+          ? touchedRef
+          : kind === 'blurred'
+            ? blurredRef
+            : dirtyRef
+      const apply =
+        kind === 'touched'
+          ? setTouchedFields
+          : kind === 'blurred'
+            ? setBlurredFields
+            : setDirtyFields
+
+      if (kind === 'dirty') {
+        stampRef.current += 1
+        dirtyStampsRef.current.set(name, stampRef.current)
+      }
+
+      if (ref.current.has(name)) return
+      ref.current.add(name)
+      apply(new Set(ref.current))
+    },
+    []
+  )
+
+  /* ======================
+          Errors
+  ====================== */
+
+  const [errorsMap, setErrorsMap] = useState<Record<string, string>>({})
+  const errorsRef = useRef(errorsMap)
+
+  const commitErrors = useCallback((next: Record<string, string>) => {
+    errorsRef.current = next
+    setErrorsMap(next)
+  }, [])
+
+  const inputIdsRef = useRef(new Map<string, string>())
+
+  const registerField = useCallback((name: string, fieldId: string) => {
+    inputIdsRef.current.set(name, fieldId)
+    return () => {
+      if (inputIdsRef.current.get(name) === fieldId)
+        inputIdsRef.current.delete(name)
+    }
+  }, [])
+
+  const toErrorList = useCallback(
+    (map: Record<string, string>): FormErrorWithId[] =>
+      Object.entries(map).map(([name, message]) => ({
+        name,
+        message,
+        id: inputIdsRef.current.get(name)
+      })),
+    []
+  )
+
+  /* ======================
+        Validation
+  ====================== */
+
+  const validate = useCallback(
+    (options: ValidateOptions = {}): ValidateResult => {
+      const { trigger = 'manual' } = options
+      const names = toNames(options.name)
+      const {
+        schema: currentSchema,
+        state: currentState,
+        onValidate: notifyValidate
+      } = latest.current
+
+      const result = currentSchema.safeParse(currentState)
+      // safeParse types its error as Zod's core `$ZodError` interface; the runtime value is a ZodError.
+      const formatted: Record<string, string> = result.success
+        ? {}
+        : formatZodErrors(result.error as z.ZodError)
+
+      let next: Record<string, string>
+
+      if (names) {
+        // Field-level runs replace errors for the targeted names only; errors on other fields stay as they are.
+        next = {}
+        for (const [key, message] of Object.entries(errorsRef.current)) {
+          if (!matchesNames(key, names)) next[key] = message
+        }
+        for (const [key, message] of Object.entries(formatted)) {
+          if (matchesNames(key, names)) next[key] = message
+        }
+      } else {
+        next = formatted
+      }
+
+      commitErrors(next)
+
+      const errorList = toErrorList(next).filter((error) =>
+        matchesNames(error.name, names)
+      )
+      const valid = errorList.length === 0
+
+      notifyValidate?.({
+        trigger,
+        name: names ? (names.length === 1 ? names[0] : names) : null,
+        errors: errorList,
+        valid
+      })
+
+      return {
+        valid,
+        errors: errorList,
+        data: result.success ? result.data : null
+      }
+    },
+    [commitErrors, toErrorList]
+  )
+
+  /* ======================
+        Input events
+  ====================== */
+
+  const inputTimersRef = useRef(
+    new Map<string, ReturnType<typeof setTimeout>>()
+  )
+
+  const cancelInputValidation = useCallback((name: string) => {
+    const timer = inputTimersRef.current.get(name)
+    if (!timer) return
+    clearTimeout(timer)
+    inputTimersRef.current.delete(name)
+  }, [])
+
+  const cancelAllInputValidation = useCallback(() => {
+    for (const timer of inputTimersRef.current.values()) clearTimeout(timer)
+    inputTimersRef.current.clear()
+  }, [])
+
+  const scheduleInputValidation = useCallback(
+    (name: string) => {
+      cancelInputValidation(name)
+      const timer = setTimeout(() => {
+        inputTimersRef.current.delete(name)
+        validate({ name, trigger: 'input' })
+      }, latest.current.validateOnInputDelay)
+      inputTimersRef.current.set(name, timer)
+    },
+    [cancelInputValidation, validate]
+  )
+
+  useEffect(() => cancelAllInputValidation, [cancelAllInputValidation])
+
+  const loadingRef = useRef(false)
+
+  /* ======================
+          notify()
+  ====================== */
+  // notify() receives the event string (e.g., 'blur') and the field attribute name.
+
+  const notify = useCallback(
+    (event: FormInputEvent, name: string) => {
+      trackField(name, 'touched')
+
+      if (event === 'blur') {
+        trackField(name, 'blurred')
+      }
+
+      if (event === 'change' || event === 'input') {
+        trackField(name, 'dirty')
+      }
+
+      const { validateOn: triggers, eagerValidation: eager } = latest.current
+      if (!triggers.includes(event) || loadingRef.current) return
+
+      if (event === 'input') {
+        // Keystrokes only revalidate a field that has been blurred once (or when validation is eager).
+        if (!eager && !blurredRef.current.has(name)) return
+        scheduleInputValidation(name)
+        return
+      }
+
+      cancelInputValidation(name)
+      validate({ name, trigger: event })
+    },
+    [trackField, scheduleInputValidation, cancelInputValidation, validate]
+  )
+
+  /* ======================
+        Form API
+  ====================== */
+
+  const [loading, setLoading] = useState(false)
+
+  const handleSubmit = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      if (loadingRef.current) return
+
+      cancelAllInputValidation()
+
+      const {
+        loadingAuto: autoLoading,
+        onError: handleError,
+        onSubmit: handleSubmitProp
+      } = latest.current
+
+      if (autoLoading) {
+        loadingRef.current = true
+        setLoading(true)
+      }
+
+      try {
+        const result = validate({ trigger: 'submit' })
+
+        if (!result.valid) {
+          handleError?.({ errors: result.errors, event })
+          return
+        }
+
+        const stampsAtSubmit = new Map(dirtyStampsRef.current)
+        await handleSubmitProp?.({
+          data: result.data as z.output<Schema>,
+          event
+        })
+
+        // A successful submit clears the dirty flags, except for fields edited while it was pending.
+        const nextDirty = new Set(dirtyRef.current)
+        for (const [name, stamp] of stampsAtSubmit) {
+          if (dirtyStampsRef.current.get(name) === stamp) nextDirty.delete(name)
+        }
+        if (nextDirty.size !== dirtyRef.current.size) {
+          dirtyRef.current = nextDirty
+          setDirtyFields(nextDirty)
+        }
+      } finally {
+        if (autoLoading) {
+          loadingRef.current = false
+          setLoading(false)
+        }
+      }
+    },
+    [cancelAllInputValidation, validate]
+  )
+
+  /* ======================
+
+  ====================== */
+  // requestSubmit() is a built-in browser method on form elements that
+  // submits the form as if the user had clicked a submit button.
+  // This function is passed into FormProvider, but we're not actually
+  // using it anywhere. However, it's still a nice-to-have.
+
+  const submit = useCallback(() => {
+    formRef.current?.requestSubmit()
+  }, [])
+
+  /* ======================
+
+  ====================== */
+
+  const setErrors = useCallback(
+    (nextErrors: FormError[], name?: string | string[]) => {
+      const names = toNames(name)
+      const next: Record<string, string> = {}
+
+      for (const [key, message] of Object.entries(errorsRef.current)) {
+        if (!matchesNames(key, names)) next[key] = message
+      }
+      for (const error of nextErrors) {
+        if (!matchesNames(error.name, names)) continue
+        next[error.name] = next[error.name]
+          ? `${next[error.name]}, ${error.message}`
+          : error.message
+      }
+
+      commitErrors(next)
+    },
+    [commitErrors]
+  )
+
+  /* ======================
+
+  ====================== */
+
+  const clearErrors = useCallback(
+    (name?: string | string[]) => {
+      const names = toNames(name)
+      if (!names) {
+        commitErrors({})
+        return
+      }
+
+      const next: Record<string, string> = {}
+      for (const [key, message] of Object.entries(errorsRef.current)) {
+        if (!matchesNames(key, names)) next[key] = message
+      }
+      commitErrors(next)
+    },
+    [commitErrors]
+  )
+
+  const errors = useMemo(() => toErrorList(errorsMap), [errorsMap, toErrorList])
+
+  const getErrors = useCallback(
+    (name?: string | string[]) => {
+      const names = toNames(name)
+      return errors.filter((error) => matchesNames(error.name, names))
+    },
+    [errors]
+  )
+
+  const isDisabled = disabled || loading
+
+  const validateManually = useCallback(
+    (options?: { name?: string | string[] }) =>
+      validate({ ...options, trigger: 'manual' }),
+    [validate]
+  )
+
+  /* ======================
+          return
+  ====================== */
+
+  return (
+    <FormProvider
+      blurredFields={blurredFields} // ✅
+      clearErrors={clearErrors}
+      dirty={dirtyFields.size > 0}
+      dirtyFields={dirtyFields}
+      disabled={isDisabled}
+      errors={errors}
+      formId={formId}
+      getErrors={getErrors}
+      loading={loading}
+      notify={notify}
+      registerField={registerField}
+      setErrors={setErrors}
+      submit={submit} // ✅
+      touchedFields={touchedFields} // ✅
+      validate={validateManually}
+    >
+      <form
+        {...formProps}
+        id={formId}
+        ref={formRef}
+        // Native constraint validation would block the submit event before Zod ever runs.
+        noValidate
+        onSubmit={handleSubmit}
+        aria-busy={loading || undefined}
+      >
+        {typeof children === 'function'
+          ? children({ errors, loading })
+          : children}
+      </form>
+    </FormProvider>
+  )
+}
