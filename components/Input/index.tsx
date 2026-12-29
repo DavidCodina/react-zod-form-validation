@@ -42,12 +42,21 @@ export function Input({
   onKeyDown,
   ...inputProps
 }: InputProps) {
-  const field = useFormField(name, id)
+  const field = useFormField({ name, id })
   const valueOnFocusRef = useRef(value)
-  const isDisabled = disabled ?? field.disabled
+
+  const isDisabled =
+    typeof disabled === 'boolean'
+      ? disabled
+      : typeof field.disabled === 'boolean'
+        ? field.disabled
+        : false
+
+  const isSubmitting = field.submitting ?? false
 
   const invalid = Boolean(field.error)
   const valid = !invalid && field.blurred && value.trim().length > 0
+
   const describedBy =
     [inputProps['aria-describedby'], field.errorId].filter(Boolean).join(' ') ||
     undefined
@@ -61,7 +70,7 @@ export function Input({
   function commitChange(nextValue: string) {
     if (nextValue === valueOnFocusRef.current) return
     valueOnFocusRef.current = nextValue
-    // ! field.emit('change')
+
     field.notify?.('change', name)
   }
 
@@ -71,7 +80,7 @@ export function Input({
 
   function handleFocus(event: FocusEvent<HTMLInputElement>) {
     valueOnFocusRef.current = event.currentTarget.value
-    // ! field.emit('focus')
+
     field.notify?.('focus', name)
     onFocus?.(event)
   }
@@ -83,7 +92,7 @@ export function Input({
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     onValueChange?.(event.currentTarget.value)
     // React's onChange fires on every keystroke: this is Vue's `input` event.
-    // ! field.emit('input')
+
     field.notify?.('input', name)
   }
 
@@ -93,7 +102,7 @@ export function Input({
 
   function handleBlur(event: FocusEvent<HTMLInputElement>) {
     commitChange(event.currentTarget.value)
-    // ! field.emit('blur')
+
     field.notify?.('blur', name)
     onBlur?.(event)
   }
@@ -135,7 +144,7 @@ export function Input({
           id={field.id}
           name={name}
           value={value}
-          disabled={isDisabled}
+          disabled={isDisabled || isSubmitting}
           aria-invalid={invalid ? true : undefined}
           aria-describedby={describedBy}
           onChange={handleChange}

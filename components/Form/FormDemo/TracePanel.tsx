@@ -54,10 +54,10 @@ export function TracePanel({
   submitted,
   className
 }: TracePanelProps) {
-  const { errors, blurredFields, touchedFields, dirtyFields, loading } =
+  const { errors, blurredFields, touchedFields, dirtyFields, submitting } =
     useForm()
 
-  const status = loading
+  const status = submitting
     ? 'running'
     : submitted
       ? 'submitted'
@@ -78,7 +78,7 @@ export function TracePanel({
             aria-hidden='true'
             className={cn(
               'size-4',
-              loading
+              submitting
                 ? 'animate-pulse text-readout-success'
                 : 'text-readout-muted'
             )}
@@ -182,9 +182,9 @@ export function TracePanel({
         <ul className='mt-3 flex flex-col gap-2'>
           {fields.map((field) => {
             const flags = [
-              touchedFields.has(field) && 'touched',
-              blurredFields.has(field) && 'blurred',
-              dirtyFields.has(field) && 'dirty'
+              touchedFields.includes(field) && 'touched',
+              blurredFields.includes(field) && 'blurred',
+              dirtyFields.includes(field) && 'dirty'
             ].filter(Boolean) as string[]
             const message = errors.find(
               (error) => error.name === field

@@ -11,22 +11,22 @@ import type {
 type Notify = (event: FormInputEvent, name: string) => void
 
 export type FormContextValue = {
-  blurredFields: ReadonlySet<string>
+  blurredFields: string[]
   clearErrors: (name?: string | string[]) => void
   dirty: boolean
-  dirtyFields: ReadonlySet<string>
+  dirtyFields: string[]
   disabled: boolean
 
   errors: FormErrorWithId[]
   formId: string
   getErrors: (name?: string | string[]) => FormErrorWithId[]
-  loading: boolean
+  submitting: boolean
   notify: Notify
 
   registerField: (name: string, id: string) => () => void
   setErrors: (errors: FormError[], name?: string | string[]) => void
   submit: () => void
-  touchedFields: ReadonlySet<string>
+  touchedFields: string[]
   validate: (options?: { name?: string | string[] }) => ValidateResult
 }
 
@@ -54,7 +54,7 @@ export const FormProvider = ({
   errors,
   formId,
   getErrors,
-  loading,
+  submitting,
   notify,
   registerField,
   setErrors,
@@ -77,7 +77,7 @@ export const FormProvider = ({
       errors,
       formId,
       getErrors,
-      loading,
+      submitting,
       notify,
 
       registerField,
@@ -96,7 +96,7 @@ export const FormProvider = ({
       errors,
       formId,
       getErrors,
-      loading,
+      submitting,
       notify,
 
       registerField,
@@ -132,7 +132,16 @@ export function useForm(): FormContextValue {
   return form
 }
 
-export interface FormFieldApi {
+/* ========================================================================
+
+======================================================================== */
+
+type UseFormFieldInput = {
+  name: string
+  id?: string
+}
+
+type UseFormFieldReturn = {
   /** DOM id shared by the label, the input and its error message. */
   id: string
   /** Error message for this field's `name`, if any. */
@@ -143,44 +152,48 @@ export interface FormFieldApi {
   blurred: boolean
   /** Tell the form that this field did something (`input`, `change`, `blur`, `focus`). */
   notify?: Notify
+  submitting: boolean
 }
 
 const toDomId = (value: string) => value.replace(/[^a-zA-Z0-9_-]+/g, '-')
 
-/* ========================================================================
-
-======================================================================== */
-/**
- * Wires an input to its surrounding `<Form>` — the React translation of Nuxt UI's
- * `useFormField()`: it resolves the field's id, error message, aria wiring and
- * `emitFormInput` / `emitFormChange` / `emitFormBlur` calls. Works outside a
- * `<Form>` too (the field simply never validates).
- */
-
-export function useFormField(name: string, idProp?: string): FormFieldApi {
+export function useFormField({
+  name,
+  id: fieldId
+}: UseFormFieldInput): UseFormFieldReturn {
   const formContext = useContext(FormContext)
+  const registerField = formContext?.registerField
+  const error = formContext?.errors.find((item) => item.name === name)?.message
+
   const reactId = useId()
+
   const id =
-    idProp ??
+    fieldId ??
     (formContext
       ? `${formContext.formId}-${toDomId(name)}`
       : `field-${toDomId(reactId)}`)
-  const registerField = formContext?.registerField
 
+  /* ======================
+        useEffect()
+  ====================== */
   // Lets the form attach DOM ids to errors (e.g. `onError` and `useForm().errors`).
+
   useEffect(() => {
     if (!registerField) return
     return registerField(name, id)
   }, [registerField, name, id])
 
-  const error = formContext?.errors.find((item) => item.name === name)?.message
+  /* ======================
+          return
+  ====================== */
 
   return {
     id,
     error,
     errorId: error ? `${id}-error` : undefined,
     disabled: formContext?.disabled ?? false,
-    blurred: formContext?.blurredFields.has(name) ?? false,
+    submitting: formContext?.submitting ?? false,
+    blurred: formContext?.blurredFields.includes(name) ?? false,
     notify: formContext?.notify
   }
 }
