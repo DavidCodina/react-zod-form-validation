@@ -12,9 +12,11 @@ export interface FormError {
   message: string
 }
 
-export interface FormErrorWithId extends FormError {
+export type FormErrorWithId = {
   /** DOM id of the registered input, when one exists for that name. */
   id?: string
+  name: string
+  message: string
 }
 
 export interface FormSubmitEvent<Output> {

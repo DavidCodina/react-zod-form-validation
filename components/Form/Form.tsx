@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type FormHTMLAttributes,
   type ReactNode
 } from 'react'
@@ -52,7 +51,6 @@ export type FormProps<Schema extends z.ZodObject = z.ZodObject> = Omit<
   validateOnInputDelay?: number
   /** Also validate on `input` before the field has been blurred (Nuxt's eagerValidation). */
   eagerValidation?: boolean
-  // ! loadingAuto?: boolean
   disabled?: boolean
   onSubmit?: (event: FormSubmitEvent<z.output<Schema>>) => void | Promise<void>
   onError?: (event: FormErrorEvent) => void
@@ -138,11 +136,14 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   const stampRef = useRef(0)
   const dirtyStampsRef = useRef<Record<string, number>>({})
 
-  /* ======================
-          latest
-  ====================== */
-  // Latest props, read from timers and async handlers so they never see stale values.
+  // Setter used by commitErrors().
+  const [errorsObject, setErrorsObject] = useState<Record<string, string>>({})
+  const errorsRef = useRef(errorsObject)
 
+  // Used by registerField() below.
+  const inputIdsRef = useRef(new Map<string, string>())
+
+  // Latest props, read from timers and async handlers so they never see stale values.
   const latest = useRef({
     schema,
     state,
@@ -155,36 +156,40 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   })
 
   /* ======================
-        useEffect()
-  ====================== */
-  // Runs on every render.
 
-  useEffect(() => {
-    latest.current = {
-      schema,
-      state,
-      validateOn,
-      validateOnInputDelay,
-      eagerValidation,
-      onSubmit,
-      onError,
-      onValidate
-    }
-  })
+  ====================== */
+
+  const toErrorList = useCallback(
+    (map: Record<string, string>): FormErrorWithId[] => {
+      return Object.entries(map).map(([name, message]) => {
+        return {
+          id: inputIdsRef.current.get(name),
+          name,
+          message
+        }
+      })
+    },
+
+    []
+  )
+
+  const errors = useMemo(
+    () => toErrorList(errorsObject),
+    [errorsObject, toErrorList]
+  )
 
   /* ======================
           Errors
   ====================== */
 
-  const [errorsMap, setErrorsMap] = useState<Record<string, string>>({})
-  const errorsRef = useRef(errorsMap)
-
   const commitErrors = useCallback((next: Record<string, string>) => {
     errorsRef.current = next
-    setErrorsMap(next)
+    setErrorsObject(next)
   }, [])
 
-  const inputIdsRef = useRef(new Map<string, string>())
+  /* ======================
+
+  ====================== */
 
   const registerField = useCallback((name: string, fieldId: string) => {
     inputIdsRef.current.set(name, fieldId)
@@ -193,20 +198,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         inputIdsRef.current.delete(name)
     }
   }, [])
-
-  /* ======================
-
-  ====================== */
-
-  const toErrorList = useCallback(
-    (map: Record<string, string>): FormErrorWithId[] =>
-      Object.entries(map).map(([name, message]) => ({
-        name,
-        message,
-        id: inputIdsRef.current.get(name)
-      })),
-    []
-  )
 
   /* ======================
         Validation
@@ -248,6 +239,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       const errorList = toErrorList(next).filter((error) =>
         matchesNames(error.name, names)
       )
+
       const valid = errorList.length === 0
 
       notifyValidate?.({
@@ -298,8 +290,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     [cancelInputValidation, validate]
   )
 
-  useEffect(() => cancelAllInputValidation, [cancelAllInputValidation])
-
   /* ======================
           notify()
   ====================== */
@@ -307,6 +297,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
 
   const notify = useCallback(
     (event: FormInputEvent, name: string) => {
+      // Any event that occurred immediately implies that the field has been touched.
       if (!touchedRef.current.includes(name)) {
         touchedRef.current = [...touchedRef.current, name]
         setTouchedFields(touchedRef.current)
@@ -329,7 +320,10 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       }
 
       const { validateOn: triggers, eagerValidation: eager } = latest.current
-      if (!triggers.includes(event) || submittingRef.current) return
+
+      if (!triggers.includes(event) || submittingRef.current) {
+        return
+      }
 
       if (event === 'input') {
         // Keystrokes only revalidate a field that has been blurred once (or when validation is eager).
@@ -348,11 +342,11 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   )
 
   /* ======================
-      handleSubmit()
+        handleSubmit()
   ====================== */
 
   const handleSubmit = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
+    async (event: React.SubmitEvent<HTMLFormElement>) => {
       event.preventDefault()
       if (submittingRef.current) return
 
@@ -414,6 +408,18 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
 
   ====================== */
 
+  const getErrors = useCallback(
+    (name?: string | string[]) => {
+      const names = toNames(name)
+      return errors.filter((error) => matchesNames(error.name, names))
+    },
+    [errors]
+  )
+
+  /* ======================
+
+  ====================== */
+
   const setErrors = useCallback(
     (nextErrors: FormError[], name?: string | string[]) => {
       const names = toNames(name)
@@ -455,20 +461,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     [commitErrors]
   )
 
-  const errors = useMemo(() => toErrorList(errorsMap), [errorsMap, toErrorList])
-
-  /* ======================
-
-  ====================== */
-
-  const getErrors = useCallback(
-    (name?: string | string[]) => {
-      const names = toNames(name)
-      return errors.filter((error) => matchesNames(error.name, names))
-    },
-    [errors]
-  )
-
   /* ======================
 
   ====================== */
@@ -478,6 +470,30 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       validate({ ...options, trigger: 'manual' }),
     [validate]
   )
+
+  /* ======================
+        useEffect()
+  ====================== */
+  // Runs on every render.
+
+  useEffect(() => {
+    latest.current = {
+      schema,
+      state,
+      validateOn,
+      validateOnInputDelay,
+      eagerValidation,
+      onSubmit,
+      onError,
+      onValidate
+    }
+  })
+
+  /* ======================
+        useEffect()
+  ====================== */
+
+  useEffect(() => cancelAllInputValidation, [cancelAllInputValidation])
 
   /* ======================
           return
@@ -503,12 +519,12 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     >
       <form
         {...formProps}
+        aria-busy={submitting || undefined}
         id={formId}
         ref={formRef}
         // Native constraint validation would block the submit event before Zod ever runs.
         noValidate
         onSubmit={handleSubmit}
-        aria-busy={submitting || undefined}
       >
         {typeof children === 'function'
           ? children({ errors, submitting })
