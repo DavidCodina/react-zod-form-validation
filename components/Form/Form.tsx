@@ -182,6 +182,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
           : kind === 'blurred'
             ? blurredRef
             : dirtyRef
+
       const apply =
         kind === 'touched'
           ? setTouchedFields

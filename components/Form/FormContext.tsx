@@ -8,6 +8,8 @@ import type {
   ValidateResult
 } from './types'
 
+type Notify = (event: FormInputEvent, name: string) => void
+
 export type FormContextValue = {
   blurredFields: ReadonlySet<string>
   clearErrors: (name?: string | string[]) => void
@@ -19,7 +21,7 @@ export type FormContextValue = {
   formId: string
   getErrors: (name?: string | string[]) => FormErrorWithId[]
   loading: boolean
-  notify: (event: FormInputEvent, name: string) => void
+  notify: Notify
 
   registerField: (name: string, id: string) => () => void
   setErrors: (errors: FormError[], name?: string | string[]) => void
@@ -140,7 +142,7 @@ export interface FormFieldApi {
   /** True once the field has been blurred at least once. */
   blurred: boolean
   /** Tell the form that this field did something (`input`, `change`, `blur`, `focus`). */
-  emit: (event: FormInputEvent) => void
+  notify?: Notify
 }
 
 const toDomId = (value: string) => value.replace(/[^a-zA-Z0-9_-]+/g, '-')
@@ -179,11 +181,6 @@ export function useFormField(name: string, idProp?: string): FormFieldApi {
     errorId: error ? `${id}-error` : undefined,
     disabled: formContext?.disabled ?? false,
     blurred: formContext?.blurredFields.has(name) ?? false,
-
-    //  event is of type FormInputEvent = "input" | "blur" | "change" | "focus"
-    // emit receives an event like 'blur' and the name attribute.
-    emit(event) {
-      formContext?.notify(event, name)
-    }
+    notify: formContext?.notify
   }
 }

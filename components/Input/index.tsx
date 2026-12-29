@@ -61,7 +61,8 @@ export function Input({
   function commitChange(nextValue: string) {
     if (nextValue === valueOnFocusRef.current) return
     valueOnFocusRef.current = nextValue
-    field.emit('change')
+    // ! field.emit('change')
+    field.notify?.('change', name)
   }
 
   /* ======================
@@ -70,7 +71,8 @@ export function Input({
 
   function handleFocus(event: FocusEvent<HTMLInputElement>) {
     valueOnFocusRef.current = event.currentTarget.value
-    field.emit('focus')
+    // ! field.emit('focus')
+    field.notify?.('focus', name)
     onFocus?.(event)
   }
 
@@ -81,7 +83,8 @@ export function Input({
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     onValueChange?.(event.currentTarget.value)
     // React's onChange fires on every keystroke: this is Vue's `input` event.
-    field.emit('input')
+    // ! field.emit('input')
+    field.notify?.('input', name)
   }
 
   /* ======================
@@ -90,7 +93,8 @@ export function Input({
 
   function handleBlur(event: FocusEvent<HTMLInputElement>) {
     commitChange(event.currentTarget.value)
-    field.emit('blur')
+    // ! field.emit('blur')
+    field.notify?.('blur', name)
     onBlur?.(event)
   }
 
