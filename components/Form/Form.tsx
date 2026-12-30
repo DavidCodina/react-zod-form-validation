@@ -585,6 +585,17 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
   cancelInputValidation()
   ====================== */
+  ///////////////////////////////////////////////////////////////////////////
+  //
+  // Used within scheduleInputValidation() and notify().
+  //
+  // Cancels the pending debounced validation for one field, if there is one:
+  // stops its timer so validate() never runs for it, and removes the entry from
+  // inputTimersRef. Other fields' timers are unaffected. Called before scheduling
+  // a new timer (so each keystroke restarts the delay) and before validating a
+  // field immediately (e.g. on blur), so a stale timer doesn't run it again.
+  //
+  ///////////////////////////////////////////////////////////////////////////
 
   const cancelInputValidation = useCallback((name: string) => {
     const timer = inputTimersRef.current.get(name)
@@ -605,6 +616,18 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
   scheduleInputValidation()
   ====================== */
+  ///////////////////////////////////////////////////////////////////////////
+  //
+  // Used once within notify().
+  //
+  // Debounces validation for one field: cancels its pending timer, if any, and
+  // starts a new one. validate() runs only after validateOnInputDelay ms pass
+  // with no newer call for this field, so fast typing results in one run after
+  // the pause instead of one per keystroke. Each field has its own timer.
+  // When the timer fires, validate() reads stateRef, so it sees the latest
+  // rendered value. Used only by notify() for 'input' events.
+  //
+  ///////////////////////////////////////////////////////////////////////////
 
   const scheduleInputValidation = useCallback(
     (name: string) => {

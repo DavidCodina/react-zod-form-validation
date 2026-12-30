@@ -4,4 +4,4 @@ Form implementations through Radix are problematic because the library is legacy
 
 I was really impressed by the simplicity of [Nuxt UI's UForm](https://ui.nuxt.com/docs/components/form) component in conjunction with its other form fields. More specifically, one can pass a Zod schema right into the `<UForm>` and the validation behavior then occurs on blur, on change (after blur) and on submit. It just works!
 
-This demo seeks to emulate Nuxt UI's form solution, but in React. It's currently just a proof of concept, but I hope to use it in production as my go-to form system.
+This demo seeks to loosely emulate Nuxt UI's form solution, but in React. It's currently just a proof of concept, but I hope to use it in production as my go-to form system.
