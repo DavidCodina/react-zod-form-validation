@@ -116,6 +116,8 @@ function matchesNames(key: string, names: string[] | null) {
 //
 // # Review: useFormField()
 //
+// # Test validateOn prop, and review why 'input' is used as a FormInputEvent
+//
 // # Review: Input
 //
 // # Review: https://ui.nuxt.com/docs/components/form#api
@@ -126,18 +128,20 @@ function matchesNames(key: string, names: string[] | null) {
 
 export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   id,
-  // Passed into latest ref, then aliased as currentSchema when consumed within validate().
+  // Passed into latest ref, then aliased as latestSchema when consumed within validate().
   schema,
   state,
-  validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS,
-  validateOnInputDelay = 300,
-  eagerValidation = false,
+
   disabled = false,
   onSubmit,
   onError,
-  // Passed into latest ref, then aliased as onValidate when consumed within validate().
+  // Passed into latest ref, then aliased as latestOnValidate when consumed within validate().
   onValidate,
   children,
+
+  validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS,
+  eagerValidation = false,
+  validateOnInputDelay = 300,
   ...formProps
 }: FormProps<Schema>) => {
   const autoId = useId()
@@ -190,16 +194,24 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     new Map<string, ReturnType<typeof setTimeout>>()
   )
 
-  // Latest props, read from timers and async handlers so they never see stale values.
+  // # Presumably, a lot of these values don't need to be stored in a ref.
+  // # Check with AI. I think the reason this may be used is to avoid having
+  // # to add them to various dependency arrays.
+
+  // Read from timers and async handlers so they never see stale values.
+  // Used in validate(), handleSubmit(), notify() and scheduleInputValidation()
   const latest = useRef({
-    schema,
-    state,
-    validateOn,
-    validateOnInputDelay,
-    eagerValidation,
-    onSubmit,
-    onError,
-    onValidate
+    schema, // Used in validate()
+    state, // Used in validate()
+    onValidate, // Used in validate()
+
+    onSubmit, // Used in handleSubmit()
+    onError, // Used in handleSubmit()
+
+    validateOn, // Used in notify()
+    eagerValidation, // Used in notify()
+
+    validateOnInputDelay // Used in scheduleInputValidation()
   })
 
   /* ======================
@@ -353,7 +365,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
         validate()
   ====================== */
-  // Called within scheduleInputValidation(), notify(), handleSubmit() and validateManually()
+  // Called within handleSubmit(), scheduleInputValidation(), notify() and validateManually()
 
   const validate = useCallback(
     (options: ValidateOptions = {}): ValidateResult => {
@@ -361,13 +373,13 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       const names = toNames(options.name)
 
       const {
-        schema: currentSchema,
-        state: currentState,
-        onValidate: currentOnValidate
+        schema: latestSchema,
+        state: latestState,
+        onValidate: latestOnValidate
       } = latest.current
 
       // ^ Zod schema called here...
-      const result = currentSchema.safeParse(currentState)
+      const result = latestSchema.safeParse(latestState)
 
       // safeParse types its error as Zod's core `$ZodError` interface; the runtime value is a ZodError.
       const formatted: Record<string, string> = result.success
@@ -425,7 +437,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         valid
       }
 
-      currentOnValidate?.(formValidateEvent)
+      latestOnValidate?.(formValidateEvent)
 
       return {
         valid,
@@ -501,16 +513,19 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         }
       }
 
-      const { validateOn: triggers, eagerValidation: eager } = latest.current
+      const {
+        validateOn: latestValidateOn,
+        eagerValidation: latestEagerValidation
+      } = latest.current
 
-      if (!triggers.includes(event) || submittingRef.current) {
+      if (!latestValidateOn.includes(event) || submittingRef.current) {
         return
       }
 
       if (event === 'input') {
         // Keystrokes only revalidate a field that has been blurred once (or when validation is eager).
 
-        if (!eager && !blurredRef.current.includes(name)) {
+        if (!latestEagerValidation && !blurredRef.current.includes(name)) {
           return
         }
         scheduleInputValidation(name)
@@ -528,13 +543,17 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   ====================== */
 
   const handleSubmit = useCallback(
-    async (event: React.SubmitEvent<HTMLFormElement>) => {
-      event.preventDefault()
-      if (submittingRef.current) return
+    async (e: React.SubmitEvent<HTMLFormElement>) => {
+      e.preventDefault()
 
+      if (submittingRef.current) {
+        return
+      }
+
+      // # Presumably, this is to start fresh (?).
       cancelAllInputValidation()
 
-      const { onError: handleError, onSubmit: handleSubmitProp } =
+      const { onError: latestOnError, onSubmit: latestOnSubmit } =
         latest.current
 
       submittingRef.current = true
@@ -544,15 +563,15 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         const result = validate({ trigger: 'submit' })
 
         if (!result.valid) {
-          handleError?.({ errors: result.errors, event })
+          latestOnError?.({ errors: result.errors, event: e })
           return
         }
 
         const stampsAtSubmit = { ...dirtyStampsRef.current }
 
-        await handleSubmitProp?.({
+        await latestOnSubmit?.({
           data: result.data as z.output<Schema>,
-          event
+          event: e
         })
 
         // A successful submit clears the dirty flags, except for fields edited while it was pending.
@@ -598,20 +617,23 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
         useEffect()
   ====================== */
-  // Since we are storing several values in the latest ref,
+  // Since we're storing several values in the latest ref,
   // we also want to continuously update that ref on every render
   // to prevent those values from possibly being stale.
 
   useEffect(() => {
     latest.current = {
-      schema,
-      state,
-      validateOn,
-      validateOnInputDelay,
-      eagerValidation,
-      onSubmit,
-      onError,
-      onValidate
+      schema, // Used in validate()
+      state, // Used in validate()
+      onValidate, // Used in validate()
+
+      onSubmit, // Used in handleSubmit()
+      onError, // Used in handleSubmit()
+
+      validateOn, // Used in notify()
+      eagerValidation, // Used in notify()
+
+      validateOnInputDelay // Used in scheduleInputValidation()
     }
   })
 
