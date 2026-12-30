@@ -65,6 +65,9 @@ export const FormProvider = ({
   /* ======================
         contextValue
   ====================== */
+  // A stable contextValue is generally a good practice. However, the FormProvider's children
+  // (e.g., Inputs, etc.) are already going to re-render when we type in the field, so the actual
+  // gain is likely small.
 
   const contextValue = useMemo<FormContextValue>(
     () => ({

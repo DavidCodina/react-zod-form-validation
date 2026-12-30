@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -78,7 +79,7 @@ type ValidateOptions = {
 type ErrorsObject = Record<string, string>
 
 /* ======================
-
+        Utils
 ====================== */
 
 function toNames(name?: string | string[]): string[] | null {
@@ -89,6 +90,13 @@ function toNames(name?: string | string[]): string[] | null {
 function matchesNames(key: string, names: string[] | null) {
   if (!names) return true
   return names.some((name) => key === name || key.startsWith(`${name}.`))
+}
+
+function hasSameErrors(first: ErrorsObject, second: ErrorsObject) {
+  const firstKeys = Object.keys(first)
+  if (firstKeys.length !== Object.keys(second).length) return false
+
+  return firstKeys.every((key) => first[key] === second[key])
 }
 
 /* ========================================================================
@@ -128,20 +136,19 @@ function matchesNames(key: string, names: string[] | null) {
 
 export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   id,
+  children,
+  disabled = false,
+
   schema, // Passed into schemaRef, then used in validate()
   state, // Passed into stateRef, then used in validate()
   onValidate, // Passed into onValidateRef, then used in validate()
 
-  onSubmit, // Passed into onSubmitRef, then used in handleSubmit()
-  onError, // Passed into onErrorRef, then used in handleSubmit()
+  onSubmit, // Used directly in handleSubmit()
+  onError, // Used directly in handleSubmit()
 
-  disabled = false,
-
-  children,
-
-  // ` validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS,
-  // ` eagerValidation = false,
-  validateOnInputDelay = 300,
+  validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS, // Passed into validateOnRef, then used in notify()
+  eagerValidation = false, // Used directly by notify() - no need to wrap in a ref because it's a primitive boolean.
+  validateOnInputDelay = 300, // Used directly by scheduleInputValidation() - no need to wrap in a ref because it's a primitive number.
   ...formProps
 }: FormProps<Schema>) => {
   const autoId = useId()
@@ -223,49 +230,25 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   //
   // Why not use `state` directly?
   //
-  // Each render gets its own `state` value and its own `validate` function,
-  // which can only see the `state` from that render.
+  // Each render gets its own `state` value. On a keystroke, Input calls
+  // onValueChange() and then immediately notify(), before React has re-rendered.
+  // So the debounced timer is created by functions from the OLD render. If they
+  // read `state` directly, they would validate the value from before the latest
+  // keystroke, even though the timer fires 300ms later (by default).
   //
-  // On a keystroke, Input calls onValueChange() and then immediately notify(),
-  // before React has re-rendered. So the debounced timer holds the OLD `validate`.
-  // If it read `state` directly, it would validate the value from before the
-  // latest keystroke, even though it runs 300ms later (by default).
-  //
-  // A ref is the same object across renders. A useEffect below copies each new
-  // `state` into it, so when the timer fires, even the old `validate` reads the
-  // latest rendered value.
+  // A ref is the same object across renders. A useLayoutEffect below copies each
+  // new `state` into it, so when the timer fires, validate() reads the latest
+  // rendered value.
   //
   ///////////////////////////////////////////////////////////////////////////
-
   const stateRef = useRef(state)
 
-  // Put in ref to avoid putting in dependency array of validate(). Why?
-  // Because we can't know for certain if the schema was defined at the file-level
-  // or within the parent component. If in parent component, it will break the memoization
-  // in FormProvider.
+  // Props read through refs so validate() and notify() don't change just because
+  // the parent passes a new function, array or schema object. That keeps those
+  // two from invalidating contextValue in FormProvider.
   const schemaRef = useRef(schema)
-
-  // Put in ref for same reason as above.
   const onValidateRef = useRef(onValidate)
-
-  const onSubmitRef = useRef(onSubmit)
-  const onErrorRef = useRef(onError)
-
-  /*
-  const latest = useRef({
-    schema, // Used in validate()
-    state, // Used in validate()
-    onValidate, // Used in validate()
-
-    onSubmit, // Used in handleSubmit()
-    onError, // Used in handleSubmit()
-
-    validateOn, // Used in notify()
-    eagerValidation, // Used in notify()
-
-    validateOnInputDelay // Used in scheduleInputValidation()
-  })
-    */
+  const validateOnRef = useRef(validateOn)
 
   /* ======================
 
@@ -430,16 +413,23 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         : formatZodErrors(result.error as z.ZodError)
 
       setErrorsObject((previous) => {
-        if (!names) return formatted
+        // Build the next errors first, so they can be compared
+        let newErrorsObject: ErrorsObject = formatted
 
         // Field-level runs replace errors for the targeted names only; errors on other fields stay as they are.
-        const newErrorsObject: ErrorsObject = {}
-        for (const [key, message] of Object.entries(previous)) {
-          if (!matchesNames(key, names)) newErrorsObject[key] = message
+        if (names) {
+          newErrorsObject = {}
+          for (const [key, message] of Object.entries(previous)) {
+            if (!matchesNames(key, names)) newErrorsObject[key] = message
+          }
+          for (const [key, message] of Object.entries(formatted)) {
+            if (matchesNames(key, names)) newErrorsObject[key] = message
+          }
         }
-        for (const [key, message] of Object.entries(formatted)) {
-          if (matchesNames(key, names)) newErrorsObject[key] = message
-        }
+
+        // Minor optimization: Keep the old object if nothing differs, so `errors` stays stable
+        if (hasSameErrors(previous, newErrorsObject)) return previous
+
         return newErrorsObject
       })
 
@@ -483,11 +473,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         data: result.success ? result.data : null
       }
     },
-    [
-      // ! schema, onValidate,
-
-      toErrorList
-    ]
+    [toErrorList]
   )
 
   /* ======================
@@ -554,7 +540,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         )
       }
 
-      if (!validateOn.includes(event) || submittingRef.current) {
+      if (!validateOnRef.current.includes(event) || submittingRef.current) {
         return
       }
 
@@ -572,7 +558,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     },
     [
       blurredFields,
-      validateOn,
       eagerValidation,
       scheduleInputValidation,
       cancelInputValidation,
@@ -584,55 +569,46 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         handleSubmit()
   ====================== */
 
-  const handleSubmit = useCallback(
-    async (e: React.SubmitEvent<HTMLFormElement>) => {
-      e.preventDefault()
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault()
 
-      if (submittingRef.current) {
+    if (submittingRef.current) {
+      return
+    }
+
+    // Submit validates the whole form, so pending keystroke validations are redundant.
+    cancelAllInputValidation()
+
+    submittingRef.current = true
+    setSubmitting(true)
+
+    try {
+      const result = validate({ trigger: 'submit' })
+
+      if (!result.valid) {
+        onError?.({ errors: result.errors, event: e })
         return
       }
 
-      // Submit validates the whole form, so pending keystroke validations are redundant.
-      cancelAllInputValidation()
+      // Snapshot the edit counts
+      const countsAtSubmit = { ...editCountsRef.current }
 
-      submittingRef.current = true
-      setSubmitting(true)
+      await onSubmit?.({
+        data: result.data as z.output<Schema>,
+        event: e
+      })
 
-      try {
-        const result = validate({ trigger: 'submit' })
-
-        if (!result.valid) {
-          onErrorRef.current?.({ errors: result.errors, event: e })
-          return
-        }
-
-        // Snapshot the edit counts
-        const countsAtSubmit = { ...editCountsRef.current }
-
-        await onSubmitRef.current?.({
-          data: result.data as z.output<Schema>,
-          event: e
-        })
-
-        // A successful submit clears the dirty flags, except for fields edited while it was pending.
-        setDirtyFields((previous) =>
-          previous.filter(
-            (name) => editCountsRef.current[name] !== countsAtSubmit[name]
-          )
+      // A successful submit clears the dirty flags, except for fields edited while it was pending.
+      setDirtyFields((previous) =>
+        previous.filter(
+          (name) => editCountsRef.current[name] !== countsAtSubmit[name]
         )
-      } finally {
-        submittingRef.current = false
-        setSubmitting(false)
-      }
-    },
-
-    [
-      cancelAllInputValidation,
-      validate
-
-      // ! onError, onSubmit
-    ]
-  )
+      )
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
+  }
 
   /* ======================
           submit()
@@ -646,13 +622,21 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   }, [])
 
   /* ======================
-        useEffect()
+      useLayoutEffect()()
   ====================== */
-  // Keep refs fresh.
+  // Keep prop refs fresh. Again, the whole point of wrapping them in a ref
+  // is to get around having to add them to a dependency array, and potentially
+  // breaking the memoized contextValue in FormContext.
+  //
+  // useLayoutEffect runs before any useEffect from the same render,
+  // so a child's useEffect that calls validate() sees the new values.
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    schemaRef.current = schema
     stateRef.current = state
-  }, [schema, onValidate, state])
+    onValidateRef.current = onValidate
+    validateOnRef.current = validateOn
+  }, [schema, state, onValidate, validateOn])
 
   /* ======================
         useEffect()
@@ -667,20 +651,21 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   return (
     <FormProvider
       blurredFields={blurredFields}
-      clearErrors={clearErrors} // ^  Currently never consumed
       dirty={dirtyFields.length > 0}
       dirtyFields={dirtyFields}
       submitting={submitting}
       disabled={disabled}
       errors={errors}
       formId={formId}
-      getErrors={getErrors} // ^  Currently never consumed
       notify={notify}
       registerField={registerField}
-      setErrors={setErrors} // ^  Currently never consumed
-      submit={submit} // ^  Currently never consumed
       touchedFields={touchedFields}
-      validate={validate} // ^  Currently never consumed
+      // ⚠️ Props below are currently never consumed
+      getErrors={getErrors}
+      setErrors={setErrors}
+      clearErrors={clearErrors}
+      submit={submit}
+      validate={validate}
     >
       <form
         {...formProps}
