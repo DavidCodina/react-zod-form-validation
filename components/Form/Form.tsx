@@ -134,6 +134,7 @@ function hasSameErrors(first: ErrorsObject, second: ErrorsObject) {
 //
 // # Update the Input implemenation. At present it's just kind of thrown together
 //
+// # Review the semantics of some of the naming conventions that use 'input'/'Input' rather than 'field'/'Field'.
 //
 ///////////////////////////////////////////////////////////////////////////
 
@@ -520,6 +521,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
           notify()
   ====================== */
   // notify() receives the event string (e.g., 'blur') and the field attribute name.
+
+  // # Possibly rename this function...
 
   const notify = useCallback(
     (event: FormInputEvent, name: string) => {
