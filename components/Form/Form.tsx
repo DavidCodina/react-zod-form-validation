@@ -108,9 +108,9 @@ function matchesNames(key: string, names: string[] | null) {
 //
 // # Review: handleSubmit()
 //
-// # Review: latest ref
+// # Review: stateRef
 //
-// # Review: stampRef / dirtyStampsRef (again)
+// # Review: editCountsRef
 //
 // # Review: toNames() and matchesNames()
 //
@@ -128,19 +128,19 @@ function matchesNames(key: string, names: string[] | null) {
 
 export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   id,
-  // Passed into latest ref, then aliased as latestSchema when consumed within validate().
-  schema,
-  state,
+  schema, // Passed into schemaRef, then used in validate()
+  state, // Passed into stateRef, then used in validate()
+  onValidate, // Passed into onValidateRef, then used in validate()
+
+  onSubmit, // Passed into onSubmitRef, then used in handleSubmit()
+  onError, // Passed into onErrorRef, then used in handleSubmit()
 
   disabled = false,
-  onSubmit,
-  onError,
-  // Passed into latest ref, then aliased as latestOnValidate when consumed within validate().
-  onValidate,
+
   children,
 
-  validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS,
-  eagerValidation = false,
+  // ` validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS,
+  // ` eagerValidation = false,
   validateOnInputDelay = 300,
   ...formProps
 }: FormProps<Schema>) => {
@@ -156,50 +156,102 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   const formRef = useRef<HTMLFormElement>(null)
 
   const [submitting, setSubmitting] = useState(false)
+
+  ///////////////////////////////////////////////////////////////////////////
+  //
+  // Why submittingRef when we already have `submitting`?
+  //
+  // setSubmitting(true) doesn't change `submitting` until the next render, so a
+  // second submit fired before then would still see `false`. A ref updates
+  // immediately. handleSubmit() uses it to block double submits, and notify()
+  // uses it to skip validation while a submit is pending.
+  //
+  ///////////////////////////////////////////////////////////////////////////
   const submittingRef = useRef(false)
 
-  // Setter used by trackField function. State passed to FormProvider
+  // Setter used by notify() function. State passed to FormProvider
   const [touchedFields, setTouchedFields] = useState<string[]>([])
-  const touchedRef = useRef<string[]>([])
 
-  // Setter used by trackField function. State passed to FormProvider
+  // Setter used by notify() function. State passed to FormProvider
   const [blurredFields, setBlurredFields] = useState<string[]>([])
-  const blurredRef = useRef<string[]>([])
 
-  // Setter used by trackField() and handleSubmit(). State passed to FormProvider
+  // Setter used by notify() and handleSubmit(). State passed to FormProvider
   const [dirtyFields, setDirtyFields] = useState<string[]>([])
-  const dirtyRef = useRef<string[]>([])
 
   ///////////////////////////////////////////////////////////////////////////
   //
-  // They exist to answer one question after a submit finishes: "Was this field edited while we were waiting?"
-  //
-  //   - stampRef is a counter that goes up on every 'input' or 'change' event.
-  //   - dirtyStampsRef records the counter's value at each field's most recent edit.
+  // Counts each field's 'input' and 'change' events, keyed by field name.
+  // handleSubmit() snapshots the counts before awaiting onSubmit(). A count that
+  // differs afterwards means the field was edited meanwhile, so it stays dirty.
+  // A ref lets the running handleSubmit() see edits made during the await, and
+  // changing a count doesn't need to trigger a re-render.
   //
   ///////////////////////////////////////////////////////////////////////////
-  const stampRef = useRef(0)
-  const dirtyStampsRef = useRef<Record<string, number>>({})
+  const editCountsRef = useRef<Record<string, number>>({})
 
-  // Setter used by commitErrors().
+  // Setter used by setErrors(), clearErrors() and validate()
   const [errorsObject, setErrorsObject] = useState<ErrorsObject>({})
-  const errorsRef = useRef(errorsObject)
 
+  ///////////////////////////////////////////////////////////////////////////
+  //
   // Used by registerField() below to set inputIdsRef.current
   // Then used to set id in toErrorList()
+  //
+  // Maps each field name to its input's DOM id. Fields add themselves through
+  // registerField() and are removed when they unmount. toErrorList() uses the
+  // map to attach an id to each error. It's a ref because registering a field
+  // shouldn't re-render the form.
+  //
+  ///////////////////////////////////////////////////////////////////////////
   const inputIdsRef = useRef(new Map<string, string>())
 
-  // Used within cancelInputValidation(), cancelAllInputValidation(), scheduleInputValidation()
+  ///////////////////////////////////////////////////////////////////////////
+  //
+  // Used within cancelInputValidation(), cancelAllInputValidation() and scheduleInputValidation()
+  //
+  // Holds the pending debounce timer for each field, keyed by field name.
+  // A new keystroke cancels that field's previous timer without affecting other
+  // fields. Submit and unmount cancel all of them. A ref keeps the timer handles
+  // across renders, and changing them doesn't need to trigger a re-render.
+  //
+  ///////////////////////////////////////////////////////////////////////////
   const inputTimersRef = useRef(
     new Map<string, ReturnType<typeof setTimeout>>()
   )
 
-  // # Presumably, a lot of these values don't need to be stored in a ref.
-  // # Check with AI. I think the reason this may be used is to avoid having
-  // # to add them to various dependency arrays.
+  ///////////////////////////////////////////////////////////////////////////
+  //
+  // Why not use `state` directly?
+  //
+  // Each render gets its own `state` value and its own `validate` function,
+  // which can only see the `state` from that render.
+  //
+  // On a keystroke, Input calls onValueChange() and then immediately notify(),
+  // before React has re-rendered. So the debounced timer holds the OLD `validate`.
+  // If it read `state` directly, it would validate the value from before the
+  // latest keystroke, even though it runs 300ms later (by default).
+  //
+  // A ref is the same object across renders. A useEffect below copies each new
+  // `state` into it, so when the timer fires, even the old `validate` reads the
+  // latest rendered value.
+  //
+  ///////////////////////////////////////////////////////////////////////////
 
-  // Read from timers and async handlers so they never see stale values.
-  // Used in validate(), handleSubmit(), notify() and scheduleInputValidation()
+  const stateRef = useRef(state)
+
+  // Put in ref to avoid putting in dependency array of validate(). Why?
+  // Because we can't know for certain if the schema was defined at the file-level
+  // or within the parent component. If in parent component, it will break the memoization
+  // in FormProvider.
+  const schemaRef = useRef(schema)
+
+  // Put in ref for same reason as above.
+  const onValidateRef = useRef(onValidate)
+
+  const onSubmitRef = useRef(onSubmit)
+  const onErrorRef = useRef(onError)
+
+  /*
   const latest = useRef({
     schema, // Used in validate()
     state, // Used in validate()
@@ -213,6 +265,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
 
     validateOnInputDelay // Used in scheduleInputValidation()
   })
+    */
 
   /* ======================
 
@@ -315,22 +368,23 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   const setErrors = useCallback(
     (nextErrors: FormError[], name?: string | string[]) => {
       const names = toNames(name)
-      const newErrorsObject: ErrorsObject = {}
 
-      for (const [key, message] of Object.entries(errorsRef.current)) {
-        if (!matchesNames(key, names)) newErrorsObject[key] = message
-      }
+      setErrorsObject((previous) => {
+        const newErrorsObject: ErrorsObject = {}
 
-      for (const error of nextErrors) {
-        if (!matchesNames(error.name, names)) continue
-        newErrorsObject[error.name] = newErrorsObject[error.name]
-          ? `${newErrorsObject[error.name]}, ${error.message}`
-          : error.message
-      }
+        for (const [key, message] of Object.entries(previous)) {
+          if (!matchesNames(key, names)) newErrorsObject[key] = message
+        }
 
-      // Commit errors
-      errorsRef.current = newErrorsObject
-      setErrorsObject(newErrorsObject)
+        for (const error of nextErrors) {
+          if (!matchesNames(error.name, names)) continue
+          newErrorsObject[error.name] = newErrorsObject[error.name]
+            ? `${newErrorsObject[error.name]}, ${error.message}`
+            : error.message
+        }
+
+        return newErrorsObject
+      })
     },
     []
   )
@@ -344,68 +398,52 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   const clearErrors = useCallback((name?: string | string[]) => {
     const names = toNames(name)
     if (!names) {
-      // Commit no errors
-      const emptyErrorsObject = {}
-      errorsRef.current = emptyErrorsObject
-      setErrorsObject(emptyErrorsObject)
+      setErrorsObject({})
       return
     }
 
-    const newErrorsObject: ErrorsObject = {}
-    for (const [key, message] of Object.entries(errorsRef.current)) {
-      if (!matchesNames(key, names)) {
-        newErrorsObject[key] = message
+    setErrorsObject((previous) => {
+      const newErrorsObject: ErrorsObject = {}
+
+      for (const [key, message] of Object.entries(previous)) {
+        if (!matchesNames(key, names)) newErrorsObject[key] = message
       }
-    }
-    // Commit errors:
-    errorsRef.current = newErrorsObject
-    setErrorsObject(newErrorsObject)
+
+      return newErrorsObject
+    })
   }, [])
 
   /* ======================
         validate()
   ====================== */
-  // Called within handleSubmit(), scheduleInputValidation(), notify() and validateManually()
+  // Called within handleSubmit(), scheduleInputValidation() and notify()
 
   const validate = useCallback(
     (options: ValidateOptions = {}): ValidateResult => {
       const { trigger = 'manual' } = options
       const names = toNames(options.name)
-
-      const {
-        schema: latestSchema,
-        state: latestState,
-        onValidate: latestOnValidate
-      } = latest.current
-
-      // ^ Zod schema called here...
-      const result = latestSchema.safeParse(latestState)
+      const result = schemaRef.current.safeParse(stateRef.current)
 
       // safeParse types its error as Zod's core `$ZodError` interface; the runtime value is a ZodError.
       const formatted: Record<string, string> = result.success
         ? {}
         : formatZodErrors(result.error as z.ZodError)
 
-      let newErrorsObject: ErrorsObject
+      setErrorsObject((previous) => {
+        if (!names) return formatted
 
-      if (names) {
         // Field-level runs replace errors for the targeted names only; errors on other fields stay as they are.
-        newErrorsObject = {}
-        for (const [key, message] of Object.entries(errorsRef.current)) {
+        const newErrorsObject: ErrorsObject = {}
+        for (const [key, message] of Object.entries(previous)) {
           if (!matchesNames(key, names)) newErrorsObject[key] = message
         }
         for (const [key, message] of Object.entries(formatted)) {
           if (matchesNames(key, names)) newErrorsObject[key] = message
         }
-      } else {
-        newErrorsObject = formatted
-      }
+        return newErrorsObject
+      })
 
-      // Commit errors:
-      errorsRef.current = newErrorsObject
-      setErrorsObject(newErrorsObject)
-
-      const errorList = toErrorList(newErrorsObject).filter((error) =>
+      const errorList = toErrorList(formatted).filter((error) =>
         matchesNames(error.name, names)
       )
 
@@ -437,7 +475,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         valid
       }
 
-      latestOnValidate?.(formValidateEvent)
+      onValidateRef.current?.(formValidateEvent)
 
       return {
         valid,
@@ -445,7 +483,11 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         data: result.success ? result.data : null
       }
     },
-    [toErrorList]
+    [
+      // ! schema, onValidate,
+
+      toErrorList
+    ]
   )
 
   /* ======================
@@ -475,13 +517,14 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   const scheduleInputValidation = useCallback(
     (name: string) => {
       cancelInputValidation(name)
+
       const timer = setTimeout(() => {
         inputTimersRef.current.delete(name)
         validate({ name, trigger: 'input' })
-      }, latest.current.validateOnInputDelay)
+      }, validateOnInputDelay)
       inputTimersRef.current.set(name, timer)
     },
-    [cancelInputValidation, validate]
+    [cancelInputValidation, validate, validateOnInputDelay]
   )
 
   /* ======================
@@ -492,40 +535,32 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   const notify = useCallback(
     (event: FormInputEvent, name: string) => {
       // Any event that occurred immediately implies that the field has been touched.
-      if (!touchedRef.current.includes(name)) {
-        touchedRef.current = [...touchedRef.current, name]
-        setTouchedFields(touchedRef.current)
-      }
+      setTouchedFields((previous) =>
+        previous.includes(name) ? previous : [...previous, name]
+      )
 
-      if (event === 'blur' && !blurredRef.current.includes(name)) {
-        blurredRef.current = [...blurredRef.current, name]
-        setBlurredFields(blurredRef.current)
+      if (event === 'blur') {
+        setBlurredFields((previous) =>
+          previous.includes(name) ? previous : [...previous, name]
+        )
       }
 
       if (event === 'change' || event === 'input') {
-        // Update the stamp on every change, even if the field is already dirty
-        stampRef.current += 1
-        dirtyStampsRef.current[name] = stampRef.current
+        // Count edits per field
+        editCountsRef.current[name] = (editCountsRef.current[name] ?? 0) + 1
 
-        if (!dirtyRef.current.includes(name)) {
-          dirtyRef.current = [...dirtyRef.current, name]
-          setDirtyFields(dirtyRef.current)
-        }
+        setDirtyFields((previous) =>
+          previous.includes(name) ? previous : [...previous, name]
+        )
       }
 
-      const {
-        validateOn: latestValidateOn,
-        eagerValidation: latestEagerValidation
-      } = latest.current
-
-      if (!latestValidateOn.includes(event) || submittingRef.current) {
+      if (!validateOn.includes(event) || submittingRef.current) {
         return
       }
 
       if (event === 'input') {
         // Keystrokes only revalidate a field that has been blurred once (or when validation is eager).
-
-        if (!latestEagerValidation && !blurredRef.current.includes(name)) {
+        if (!eagerValidation && !blurredFields.includes(name)) {
           return
         }
         scheduleInputValidation(name)
@@ -535,7 +570,14 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       cancelInputValidation(name)
       validate({ name, trigger: event })
     },
-    [scheduleInputValidation, cancelInputValidation, validate]
+    [
+      blurredFields,
+      validateOn,
+      eagerValidation,
+      scheduleInputValidation,
+      cancelInputValidation,
+      validate
+    ]
   )
 
   /* ======================
@@ -550,11 +592,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         return
       }
 
-      // # Presumably, this is to start fresh (?).
+      // Submit validates the whole form, so pending keystroke validations are redundant.
       cancelAllInputValidation()
-
-      const { onError: latestOnError, onSubmit: latestOnSubmit } =
-        latest.current
 
       submittingRef.current = true
       setSubmitting(true)
@@ -563,34 +602,36 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         const result = validate({ trigger: 'submit' })
 
         if (!result.valid) {
-          latestOnError?.({ errors: result.errors, event: e })
+          onErrorRef.current?.({ errors: result.errors, event: e })
           return
         }
 
-        const stampsAtSubmit = { ...dirtyStampsRef.current }
+        // Snapshot the edit counts
+        const countsAtSubmit = { ...editCountsRef.current }
 
-        await latestOnSubmit?.({
+        await onSubmitRef.current?.({
           data: result.data as z.output<Schema>,
           event: e
         })
 
         // A successful submit clears the dirty flags, except for fields edited while it was pending.
-        const nextDirty = dirtyRef.current.filter((name) => {
-          const wasEditedSinceSubmit =
-            dirtyStampsRef.current[name] !== stampsAtSubmit[name]
-          return wasEditedSinceSubmit
-        })
-
-        if (nextDirty.length !== dirtyRef.current.length) {
-          dirtyRef.current = nextDirty
-          setDirtyFields(nextDirty)
-        }
+        setDirtyFields((previous) =>
+          previous.filter(
+            (name) => editCountsRef.current[name] !== countsAtSubmit[name]
+          )
+        )
       } finally {
         submittingRef.current = false
         setSubmitting(false)
       }
     },
-    [cancelAllInputValidation, validate]
+
+    [
+      cancelAllInputValidation,
+      validate
+
+      // ! onError, onSubmit
+    ]
   )
 
   /* ======================
@@ -605,37 +646,13 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   }, [])
 
   /* ======================
-
-  ====================== */
-
-  const validateManually = useCallback(
-    (options?: { name?: string | string[] }) =>
-      validate({ ...options, trigger: 'manual' }),
-    [validate]
-  )
-
-  /* ======================
         useEffect()
   ====================== */
-  // Since we're storing several values in the latest ref,
-  // we also want to continuously update that ref on every render
-  // to prevent those values from possibly being stale.
+  // Keep refs fresh.
 
   useEffect(() => {
-    latest.current = {
-      schema, // Used in validate()
-      state, // Used in validate()
-      onValidate, // Used in validate()
-
-      onSubmit, // Used in handleSubmit()
-      onError, // Used in handleSubmit()
-
-      validateOn, // Used in notify()
-      eagerValidation, // Used in notify()
-
-      validateOnInputDelay // Used in scheduleInputValidation()
-    }
-  })
+    stateRef.current = state
+  }, [schema, onValidate, state])
 
   /* ======================
         useEffect()
@@ -663,7 +680,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       setErrors={setErrors} // ^  Currently never consumed
       submit={submit} // ^  Currently never consumed
       touchedFields={touchedFields}
-      validate={validateManually} // ^  Currently never consumed
+      validate={validate} // ^  Currently never consumed
     >
       <form
         {...formProps}
