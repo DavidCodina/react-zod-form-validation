@@ -31,7 +31,7 @@ export interface FormErrorEvent {
 }
 
 /** Emitted on every schema run (blur, input, change, submit or manual `validate()`). */
-export interface FormValidateEvent {
+export type FormValidateEvent = {
   trigger: FormValidateTrigger
   /** The validated target, or `null` when the whole form was validated. */
   name: string | string[] | null

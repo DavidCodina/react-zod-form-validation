@@ -180,6 +180,7 @@ export function useFormField({
 
   useEffect(() => {
     if (!registerField) return
+
     return registerField(name, id)
   }, [registerField, name, id])
 

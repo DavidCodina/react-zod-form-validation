@@ -128,6 +128,7 @@ export function FormDemo() {
           className='rounded-2xl border bg-card text-card-foreground shadow-sm shadow-primary/5 p-6 space-y-6'
         >
           <Input
+            id='firstName-id'
             name='firstName'
             label='First name'
             placeholder='Ada'
@@ -137,6 +138,7 @@ export function FormDemo() {
           />
 
           <Input
+            id='lastName-id'
             name='lastName'
             label='Last name'
             placeholder='Lovelace'
