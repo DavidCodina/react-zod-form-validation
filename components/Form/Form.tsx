@@ -114,6 +114,61 @@ function hasSameErrors(first: FormattedErrors, second: FormattedErrors) {
   return firstKeys.every((key) => first[key] === second[key])
 }
 
+/* ======================
+        Hooks
+====================== */
+// ✅ Changed: the per-field timer logic now lives in this hook. It always calls
+// the LATEST callback, so a pending timer can't validate against an old schema
+// or call an old onValidate.
+
+/** Debounces a callback separately for each key. Pending timers are cancelled on unmount. */
+function useKeyedDebounce<Args extends unknown[]>(
+  callback: (key: string, ...args: Args) => void
+) {
+  const callbackRef = useRef(callback)
+  const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+
+  useLayoutEffect(() => {
+    callbackRef.current = callback
+  })
+
+  const cancel = useCallback((key: string) => {
+    clearTimeout(timersRef.current.get(key))
+    timersRef.current.delete(key)
+  }, [])
+
+  const cancelWhere = useCallback(
+    (predicate: (key: string) => boolean) => {
+      for (const key of Array.from(timersRef.current.keys())) {
+        if (predicate(key)) cancel(key)
+      }
+    },
+    [cancel]
+  )
+
+  const cancelAll = useCallback(() => {
+    for (const timer of timersRef.current.values()) clearTimeout(timer)
+    timersRef.current.clear()
+  }, [])
+
+  const schedule = useCallback(
+    (key: string, delay: number, ...args: Args) => {
+      cancel(key)
+
+      const timer = setTimeout(() => {
+        timersRef.current.delete(key)
+        callbackRef.current(key, ...args)
+      }, delay)
+      timersRef.current.set(key, timer)
+    },
+    [cancel]
+  )
+
+  useEffect(() => cancelAll, [cancelAll])
+
+  return { schedule, cancel, cancelWhere, cancelAll }
+}
+
 /* ========================================================================
 
 ======================================================================== */
@@ -124,10 +179,7 @@ function hasSameErrors(first: FormattedErrors, second: FormattedErrors) {
 // # Review: useFormField()
 //
 // # Review: cancelInputValidation()
-//
-// # Review: cancelAllInputValidation()
-//
-// # Review: scheduleInputValidation()
+
 //
 // # Review: handleSubmit()
 //
@@ -143,22 +195,92 @@ function hasSameErrors(first: FormattedErrors, second: FormattedErrors) {
 //
 // # Review the semantics of some of the naming conventions that use 'input'/'Input' rather than 'field'/'Field'.
 //
-// # Test implementation with a password/confirmPassword implementation.
-// # Fix to possible issue:
+///////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////
+//
+// Todo: Test with a password/confirmPassword implementation.
+//
+// The code does what it was designed to do, but the design assumes that a missing error means the rule passed.
+// Your schema has to make that true, so treat it as a requirement of Form and document it.
+//
+// HOW FIELD-LEVEL VALIDATION WORKS
+// Every run checks the WHOLE state against the schema. When a run targets a
+// field (e.g. the user blurs `password`):
+//   - The targeted field's errors can be added, updated or removed.
+//   - Other fields' errors can be updated or removed, but never added. This
+//     avoids showing errors on fields the user isn't working on.
+//   - Errors set with setErrors() on other fields are left alone.
+// Submit targets the whole form and replaces all errors.
+//
+// PASSWORD / CONFIRMPASSWORD
+// The mismatch rule compares two fields, so it goes on the object, and `path`
+// says which field displays the error:
+//
+//   const schema = z
+//     .object({
+//       password: z.string().min(8, 'At least 8 characters'),
+//       confirmPassword: z.string().min(1, 'Confirm your password')
+//     })
+//     .refine((data) => data.password === data.confirmPassword, {
+//       message: "Passwords don't match",
+//       path: ['confirmPassword'],
+//       when: () => true // REQUIRED, see "The flaw" below (Zod 4)
+//     })
+//
+// Expected behavior:
+//   1. Blur confirmPassword with a mismatch: the error appears under it.
+//   2. Fix it by editing password: the error clears when password is validated.
+//   3. Change password so they no longer match: no NEW error appears under
+//      confirmPassword until it is validated again or the form is submitted.
+//   4. Submit with a mismatch: always blocked.
+//
+// THE FLAW (why `when` is needed)
+// By default, Zod skips an object-level refine if certain other checks have
+// already failed, such as a missing value, a wrong type, or a z.literal() or
+// z.enum() mismatch (e.g. an unchecked z.literal(true) terms box). The result
+// then has no "Passwords don't match" error even though they don't match.
+// validate() can't tell "passed" from "never ran", so validating another field
+// would wrongly remove the message. Submit is still blocked.
+//
+// `when: () => true` makes the rule run every time. Because it can then receive
+// missing or invalid values, a refine must not throw on them. A plain ===
+// comparison is safe.
+//
+// This applies to EVERY object-level refine used with <Form>, not just passwords.
+//
+/////////////////////////
+//
+// And this is how someone would use it:
+//
+// const [state, setState] = useState({ password: '', confirmPassword: '' })
+//
+// <Form schema={schema} state={state} onSubmit={({ data }) => console.log(data)}>
+//   <Input
+//     name='password'
+//     type='password'
+//     label='Password'
+//     value={state.password}
+//     onValueChange={(password) => setState((s) => ({ ...s, password }))}
+//   />
+//   <Input
+//     name='confirmPassword'
+//     type='password'
+//     label='Confirm password'
+//     value={state.confirmPassword}
+//     onValueChange={(confirmPassword) =>
+//       setState((s) => ({ ...s, confirmPassword }))
+//     }
+//   />
+//   <button type='submit'>Create account</button>
+// </Form>
 //
 //
-// confirmPassword is checked against password correctly, and a mismatch will still block submission.
-// The problem is only that the displayed error can be out of date:
-//
-// One way to fix it is to let every run clear errors that are now resolved on other fields, without adding new ones. Change your first loop to this:
-//
-// for (const [prevKey, message] of Object.entries(prevErrorsObject)) {
-//   // Keep another field's error only if that field is still failing,
-//   // and use its latest message.
-//   if (!matchesNames(prevKey, namesArray) && prevKey in formattedErrors) {
-//     newErrorsObject[prevKey] = formattedErrors[prevKey]
-//   }
-// }
+// Each name must match both the schema key and the property in state.
+// The behaviors in the comment are what I expect from reading the code,
+// so keep the Todo until you've tried them. To test the flaw specifically,
+// add the z.literal(true) terms field, get the mismatch showing, then blur
+// password without fixing it, with and without when.
 //
 ///////////////////////////////////////////////////////////////////////////
 
@@ -171,9 +293,9 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   onValidate,
   onSubmit,
   onError,
-  validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS, // Passed into validateOnRef, then used in notify()
-  eagerValidation = false, // Used directly by notify() - no need to wrap in a ref because it's a primitive boolean.
-  validateOnInputDelay = 300, // Used directly by scheduleInputValidation() - no need to wrap in a ref because it's a primitive number.
+  validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS,
+  eagerValidation = false,
+  validateOnInputDelay = 300,
   ...formProps
 }: FormProps<Schema>) => {
   const autoId = useId()
@@ -225,6 +347,10 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // Setter used by setErrors(), clearErrors() and validate()
   const [errorsObject, setErrorsObject] = useState<FormattedErrors>({})
 
+  // ✅ Changed: remembers which errors were added through setErrors()
+  // (e.g. from a server), so validating a different field doesn't throw them away.
+  const manualErrorKeysRef = useRef(new Set<string>())
+
   ///////////////////////////////////////////////////////////////////////////
   //
   // Used by registerField() below to set inputIdsRef.current
@@ -237,20 +363,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   //
   ///////////////////////////////////////////////////////////////////////////
   const inputIdsRef = useRef(new Map<string, string>())
-
-  ///////////////////////////////////////////////////////////////////////////
-  //
-  // Used within cancelInputValidation(), cancelAllInputValidation() and scheduleInputValidation()
-  //
-  // Holds the pending debounce timer for each field, keyed by field name.
-  // A new keystroke cancels that field's previous timer without affecting other
-  // fields. Submit and unmount cancel all of them. A ref keeps the timer handles
-  // across renders, and changing them doesn't need to trigger a re-render.
-  //
-  ///////////////////////////////////////////////////////////////////////////
-  const inputTimersRef = useRef(
-    new Map<string, ReturnType<typeof setTimeout>>()
-  )
 
   ///////////////////////////////////////////////////////////////////////////
   //
@@ -286,24 +398,11 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // entire subtree will re-render with it. Essentially that means those refs would make
   // no difference at all
   //
+  // ✅ Changed: added note. Re-renders aren't the only concern: a timer that is
+  // already pending would keep the old schema and onValidate. useKeyedDebounce
+  // handles that by keeping the latest callback in a ref.
+  //
   ///////////////////////////////////////////////////////////////////////////
-
-  /* ======================
-
-  ====================== */
-  // Passed into contextValue, then called within useFormField() within a useEffect.
-
-  const registerField = useCallback((name: string, fieldId: string) => {
-    inputIdsRef.current.set(name, fieldId)
-
-    // This becomes the cleanup function within the
-    // useEffect where registerField is consumed.
-    return () => {
-      if (inputIdsRef.current.get(name) === fieldId) {
-        inputIdsRef.current.delete(name)
-      }
-    }
-  }, [])
 
   /* ======================
         toErrorList()
@@ -384,63 +483,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   )
 
   /* ======================
-
-  ====================== */
-  // Passed into contextValue, but then never consumed anywhere...
-  // # Worth testing to see what it looks like...
-
-  const setErrors = useCallback(
-    (nextErrors: FormError[], name?: string | string[]) => {
-      const names = toNames(name)
-
-      setErrorsObject((previous) => {
-        const newErrorsObject: FormattedErrors = {}
-
-        for (const [key, message] of Object.entries(previous)) {
-          if (!matchesNames(key, names)) newErrorsObject[key] = message
-        }
-
-        for (const error of nextErrors) {
-          if (!matchesNames(error.name, names)) continue
-          newErrorsObject[error.name] = newErrorsObject[error.name]
-            ? `${newErrorsObject[error.name]}, ${error.message}`
-            : error.message
-        }
-
-        return newErrorsObject
-      })
-    },
-    []
-  )
-
-  /* ======================
-
-  ====================== */
-  // Passed into contextValue, but then never consumed anywhere...
-  // # Worth testing to see what it looks like...
-  // # This is probably something we want to expose through an apiRef.
-  // # Alternatively, we may want something like a resetForm() function.
-  // # that completely wipes touchedFields, blurredFields, dirtyFields, errorsObject, etc.
-
-  const clearErrors = useCallback((name?: string | string[]) => {
-    const names = toNames(name)
-    if (!names) {
-      setErrorsObject({})
-      return
-    }
-
-    setErrorsObject((previous) => {
-      const newErrorsObject: FormattedErrors = {}
-
-      for (const [key, message] of Object.entries(previous)) {
-        if (!matchesNames(key, names)) newErrorsObject[key] = message
-      }
-
-      return newErrorsObject
-    })
-  }, [])
-
-  /* ======================
         validate()
   ====================== */
   ///////////////////////////////////////////////////////////////////////////
@@ -451,8 +493,10 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // the validation work; it limits which errors the run is allowed to affect:
   //
   //  - With `name`: errors for those fields (and their nested children) are
-  //    replaced with this run's results. All other errors are left as they were,
-  //    so no new errors appear on fields the user wasn't interacting with.
+  //    replaced with this run's results.
+  //    ✅ Changed: other fields' errors are cleared if they're now resolved (or
+  //    get the latest message), but no new ones are added. Errors from
+  //    setErrors() are left as they were.
   //
   //  - Without `name` (e.g. on submit): all errors are replaced.
   //
@@ -461,7 +505,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   //
   // Called within:
   //
-  //   scheduleInputValidation() : validate({ name, trigger: 'input' })
+  //   ✅ Changed: the debounced paths now go through useKeyedDebounce.
+  //   useKeyedDebounce          : validate({ name, trigger })  ('input' and 'change')
   //   notify()                  : validate({ name, trigger: event })
   //   handleSubmit()            : validate({ trigger: 'submit' })
   //
@@ -495,13 +540,17 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         if (namesArray) {
           newErrorsObject = {}
 
-          // For each error that previously existed in prevErrorsObject, if the prevKey DOES NOT
-          // match against namesArray, then add that key/value entry in newErrorsObject for that
-          // previous error. In other words, copy over each previous error, unless its
-          // key is one of the names being validated (or nested under one of them).
+          // ✅ Changed: fixes stale cross-field errors (e.g. confirmPassword).
+          // For each previous error on a field NOT being validated: keep it if it
+          // came from setErrors(). Otherwise keep it only if the schema still
+          // reports it, using the latest message.
           for (const [prevKey, message] of Object.entries(prevErrorsObject)) {
-            if (!matchesNames(prevKey, namesArray)) {
+            if (matchesNames(prevKey, namesArray)) continue
+
+            if (manualErrorKeysRef.current.has(prevKey)) {
               newErrorsObject[prevKey] = message
+            } else if (prevKey in formattedErrors) {
+              newErrorsObject[prevKey] = formattedErrors[prevKey]
             }
           }
 
@@ -582,71 +631,124 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     [schema, onValidate, toErrorList]
   )
 
-  /* ======================
-  cancelInputValidation()
-  ====================== */
-  ///////////////////////////////////////////////////////////////////////////
-  //
-  // Used within scheduleInputValidation() and notify().
-  //
-  // Cancels the pending debounced validation for one field, if there is one:
-  // stops its timer so validate() never runs for it, and removes the entry from
-  // inputTimersRef. Other fields' timers are unaffected. Called before scheduling
-  // a new timer (so each keystroke restarts the delay) and before validating a
-  // field immediately (e.g. on blur), so a stale timer doesn't run it again.
-  //
-  ///////////////////////////////////////////////////////////////////////////
-
-  const cancelInputValidation = useCallback((name: string) => {
-    const timer = inputTimersRef.current.get(name)
-    if (!timer) return
-    clearTimeout(timer)
-    inputTimersRef.current.delete(name)
-  }, [])
+  // ✅ Changed: one per-field debouncer replaces the three functions above.
+  // Each field has its own timer, and scheduling again restarts it. When a timer
+  // fires, the latest validate() runs and reads the latest state from stateRef.
+  const {
+    schedule: scheduleValidation,
+    cancel: cancelValidation,
+    cancelWhere: cancelValidationWhere,
+    cancelAll: cancelAllValidation
+  } = useKeyedDebounce((name: string, trigger: FormValidateTrigger) => {
+    validate({ name, trigger })
+  })
 
   /* ======================
-  cancelAllInputValidation()
+       registerField()
   ====================== */
+  // Passed into contextValue, then called within useFormField() within a useEffect.
 
-  const cancelAllInputValidation = useCallback(() => {
-    for (const timer of inputTimersRef.current.values()) clearTimeout(timer)
-    inputTimersRef.current.clear()
-  }, [])
+  const registerField = useCallback(
+    (name: string, fieldId: string) => {
+      inputIdsRef.current.set(name, fieldId)
 
-  /* ======================
-  scheduleInputValidation()
-  ====================== */
-  ///////////////////////////////////////////////////////////////////////////
-  //
-  // Used once within notify().
-  //
-  // Debounces validation for one field: cancels its pending timer, if any, and
-  // starts a new one. validate() runs only after validateOnInputDelay ms pass
-  // with no newer call for this field, so fast typing results in one run after
-  // the pause instead of one per keystroke. Each field has its own timer.
-  // When the timer fires, validate() reads stateRef, so it sees the latest
-  // rendered value. Used only by notify() for 'input' events.
-  //
-  ///////////////////////////////////////////////////////////////////////////
-
-  const scheduleInputValidation = useCallback(
-    (name: string) => {
-      cancelInputValidation(name)
-
-      const timer = setTimeout(() => {
-        inputTimersRef.current.delete(name)
-        validate({ name, trigger: 'input' })
-      }, validateOnInputDelay)
-      inputTimersRef.current.set(name, timer)
+      // This becomes the cleanup function within the
+      // useEffect where registerField is consumed.
+      return () => {
+        if (inputIdsRef.current.get(name) === fieldId) {
+          inputIdsRef.current.delete(name)
+          // ✅ Changed: a removed field's pending validation is cancelled.
+          cancelValidation(name)
+        }
+      }
     },
-    [cancelInputValidation, validate, validateOnInputDelay]
+    [cancelValidation]
+  )
+
+  /* ======================
+        setErrors()
+  ====================== */
+  // Passed into contextValue, but then never consumed anywhere...
+  // # Worth testing to see what it looks like...
+
+  const setErrors = useCallback(
+    (nextErrors: FormError[], name?: string | string[]) => {
+      const names = toNames(name)
+
+      // ✅ Changed: cancel pending validations so they can't overwrite these errors.
+      cancelValidationWhere((key) => matchesNames(key, names))
+
+      // ✅ Changed: record which errors were set manually.
+      for (const key of Array.from(manualErrorKeysRef.current)) {
+        if (matchesNames(key, names)) manualErrorKeysRef.current.delete(key)
+      }
+      for (const error of nextErrors) {
+        if (matchesNames(error.name, names))
+          manualErrorKeysRef.current.add(error.name)
+      }
+
+      setErrorsObject((previous) => {
+        const newErrorsObject: FormattedErrors = {}
+
+        for (const [key, message] of Object.entries(previous)) {
+          if (!matchesNames(key, names)) newErrorsObject[key] = message
+        }
+
+        for (const error of nextErrors) {
+          if (!matchesNames(error.name, names)) continue
+          newErrorsObject[error.name] = newErrorsObject[error.name]
+            ? `${newErrorsObject[error.name]}, ${error.message}`
+            : error.message
+        }
+
+        return newErrorsObject
+      })
+    },
+    [cancelValidationWhere]
+  )
+
+  /* ======================
+        clearErrors()
+  ====================== */
+  // Passed into contextValue, but then never consumed anywhere...
+  // # Worth testing to see what it looks like...
+  // # This is probably something we want to expose through an apiRef.
+  // # Alternatively, we may want something like a resetForm() function.
+  // # that completely wipes touchedFields, blurredFields, dirtyFields, errorsObject, etc.
+
+  const clearErrors = useCallback(
+    (name?: string | string[]) => {
+      const names = toNames(name)
+
+      // ✅ Changed: cancel pending validations so a cleared error can't reappear,
+      // and forget any matching manual errors.
+      cancelValidationWhere((key) => matchesNames(key, names))
+      for (const key of Array.from(manualErrorKeysRef.current)) {
+        if (matchesNames(key, names)) manualErrorKeysRef.current.delete(key)
+      }
+
+      if (!names) {
+        setErrorsObject({})
+        return
+      }
+
+      setErrorsObject((previous) => {
+        const newErrorsObject: FormattedErrors = {}
+
+        for (const [key, message] of Object.entries(previous)) {
+          if (!matchesNames(key, names)) newErrorsObject[key] = message
+        }
+
+        return newErrorsObject
+      })
+    },
+    [cancelValidationWhere]
   )
 
   /* ======================
           notify()
   ====================== */
   // notify() receives the event string (e.g., 'blur') and the field attribute name.
-
   // # Possibly rename this function...
 
   const notify = useCallback(
@@ -681,21 +783,32 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
           return
         }
 
-        scheduleInputValidation(name)
+        // ✅ Changed: uses the debouncer.
+        scheduleValidation(name, validateOnInputDelay, 'input')
         return
       }
 
-      // cancelInputValidation(name) only clears the pending debounce
-      // timer for the current field(s). Other fields' timers keep running.
-      cancelInputValidation(name)
+      // ✅ Changed: 'change' waits one tick. A control that calls onValueChange()
+      // and notify('change') in the same handler hasn't re-rendered yet, so
+      // validating now would read the old value.
+      if (event === 'change') {
+        scheduleValidation(name, 0, 'change')
+        return
+      }
+
+      // ✅ Changed: only the function name. This still clears just this field's
+      // pending timer. Other fields' timers keep running.
+      cancelValidation(name)
 
       validate({ name, trigger: event })
     },
     [
       blurredFields,
       eagerValidation,
-      scheduleInputValidation,
-      cancelInputValidation,
+      // ✅ Changed: dependencies for the debouncer.
+      scheduleValidation,
+      cancelValidation,
+      validateOnInputDelay,
       validate,
       validateOn
     ]
@@ -713,7 +826,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     }
 
     // Submit validates the whole form, so pending keystroke validations are redundant.
-    cancelAllInputValidation()
+    // ✅ Changed: uses the debouncer.
+    cancelAllValidation()
 
     submittingRef.current = true
     setSubmitting(true)
@@ -813,12 +927,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   useLayoutEffect(() => {
     stateRef.current = state
   }, [state])
-
-  /* ======================
-        useEffect()
-  ====================== */
-
-  useEffect(() => cancelAllInputValidation, [cancelAllInputValidation])
 
   /* ======================
           return
