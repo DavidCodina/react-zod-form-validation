@@ -117,6 +117,8 @@ export function FormDemo() {
       }}
       schema={userSchema}
       state={state}
+      // # Test this.
+      // validateOn={['focus']}
     >
       <div className='flex-1 min-w-80'>
         <section

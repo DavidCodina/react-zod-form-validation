@@ -36,92 +36,9 @@ export type FormContextValue = {
 
 export const FormContext = createContext<FormContextValue | null>(null)
 
-/* ========================================================================
-
-======================================================================== */
-
-type FormProviderProps = FormContextValue & {
-  children: React.ReactNode
-}
-
-export const FormProvider = ({
-  blurredFields,
-  children,
-  clearErrors,
-  dirty,
-  dirtyFields,
-  disabled,
-  errors,
-  formId,
-  getErrors,
-  submitting,
-  notify,
-  registerField,
-  setErrors,
-  submit,
-  touchedFields,
-  validate
-}: FormProviderProps) => {
-  /* ======================
-        contextValue
-  ====================== */
-  // A stable contextValue is generally a good practice. However, the FormProvider's children
-  // (e.g., Inputs, etc.) are already going to re-render when we type in the field, so the actual
-  // gain is likely small.
-
-  const contextValue = useMemo<FormContextValue>(
-    () => ({
-      blurredFields,
-      clearErrors,
-      dirty,
-      dirtyFields,
-      disabled,
-
-      errors,
-      formId,
-      getErrors,
-      submitting,
-      notify,
-
-      registerField,
-      setErrors,
-      submit,
-      touchedFields,
-      validate
-    }),
-    [
-      blurredFields,
-      clearErrors,
-      dirty,
-      dirtyFields,
-      disabled,
-
-      errors,
-      formId,
-      getErrors,
-      submitting,
-      notify,
-
-      registerField,
-      setErrors,
-      submit,
-      touchedFields,
-      validate
-    ]
-  )
-
-  /* ======================
-          return
-  ====================== */
-
-  return (
-    <FormContext.Provider value={contextValue}>{children}</FormContext.Provider>
-  )
-}
-
-/* ========================================================================
-
-======================================================================== */
+/* ======================
+      useForm()
+====================== */
 
 export function useForm(): FormContextValue {
   const form = useContext(FormContext)
@@ -135,9 +52,9 @@ export function useForm(): FormContextValue {
   return form
 }
 
-/* ========================================================================
-
-======================================================================== */
+/* ======================
+      useFormField()
+====================== */
 
 type UseFormFieldInput = {
   name: string

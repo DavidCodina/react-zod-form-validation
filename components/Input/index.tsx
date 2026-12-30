@@ -67,12 +67,11 @@ export function Input({
   // Nuxt's Input emits `change` from the browser's native change event; Vue gets that for free,
   // so in React we reproduce it: a modified field commits on blur or Enter, right before blur.
 
-  function commitChange(nextValue: string) {
-    if (nextValue === valueOnFocusRef.current) return
-    valueOnFocusRef.current = nextValue
-
-    field.notify?.('change', name)
-  }
+  // function commitChange(nextValue: string) {
+  //   if (nextValue === valueOnFocusRef.current) return
+  //   valueOnFocusRef.current = nextValue
+  //   field.notify?.('change', name)
+  // }
 
   /* ======================
         handleFocus()
@@ -81,7 +80,26 @@ export function Input({
   function handleFocus(event: FocusEvent<HTMLInputElement>) {
     valueOnFocusRef.current = event.currentTarget.value
 
+    ///////////////////////////////////////////////////////////////////////////
+    //
+    // What happens when we focus on the <input>?
+    //
+    // 1. The name gets added to touchedFields, if it isn't there already.
+    //    This is important to note that touched happens on focus, NOT on
+    //    blur as is sometimes the case in other systems.
+    //
+    // 2. Skip the blur and change/input bookkeeping.
+    //
+    // 3. Return early if validateOn doesn't include 'focus' or a submit is pending.  99% of the
+    //    time we're not going to have 'focus' as part of the validateOn array. It's bad UX.
+    //
+    // 4. Otherwise, cancel that field's pending timer and run validate({ name, trigger: 'focus' }).
+    //
+    ///////////////////////////////////////////////////////////////////////////
+
     field.notify?.('focus', name)
+
+    // Call any consumer-defined, external onFocus handler.
     onFocus?.(event)
   }
 
@@ -89,9 +107,34 @@ export function Input({
         handleChange()
   ====================== */
 
-  function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    onValueChange?.(event.currentTarget.value)
-    // React's onChange fires on every keystroke: this is Vue's `input` event.
+  function handleChange(
+    event: ChangeEvent<HTMLInputElement, HTMLInputElement>
+  ) {
+    const value = event.currentTarget.value
+    onValueChange?.(value)
+
+    ///////////////////////////////////////////////////////////////////////////
+    //
+    // This may seem unintuitive that we are notifying with 'input' (and not 'change') here.
+    // Why are we doing this? The name describes the DOM event that happened, not the React prop
+    // that reported it. React's onChange is misleadingly named: it behaves like the browser's
+    // native input event and fires on every edit.
+    //
+    //   console.log({
+    //     reactType: event.type, // "change"
+    //     nativeType: event.nativeEvent.type, // "input"
+    //     value: event.currentTarget.value // "abc123"
+    //   })
+    //
+    // Note also that 'input' does not literally mean "an <input> was edited". The DOM event also
+    // fires for <textarea>, checkbox/radio, and <select>. Conversely, many <input> types don't
+    // involve typing at all, and type="button" doesn't fire input when clicked.
+    //
+    // So when 'input is the event.nativeEvent.type,it really means, "the user changed this control's value".
+    // On the other hand, setting a value programmatically will not fire it. For our purposes, this
+    // means programmatic update won't trigger validation.
+    //
+    /////////////////////////////////////////////////////////////////////////////
 
     field.notify?.('input', name)
   }
@@ -101,7 +144,13 @@ export function Input({
   ====================== */
 
   function handleBlur(event: FocusEvent<HTMLInputElement>) {
-    commitChange(event.currentTarget.value)
+    const value = event.currentTarget.value
+
+    // Or use: commitChange(value)
+    if (value !== valueOnFocusRef.current) {
+      valueOnFocusRef.current = value
+      field.notify?.('change', name)
+    }
 
     field.notify?.('blur', name)
     onBlur?.(event)
@@ -116,9 +165,27 @@ export function Input({
     if (
       event.key === 'Enter' &&
       !event.nativeEvent.isComposing &&
+      /////////////////////////////////////////////////////////////////////////////
+      //
+      // 'keyCode' is deprecated. However, in this case we should still keep it. The usual replacements
+      // are event.key and event.nativeEvent.isComposing, and we're already using both. The 229 check
+      // covers a gap that they miss.
+      //
+      // With an IME (used to type Japanese or Chinese, for example), Enter often confirms the suggested
+      // characters rather than submitting. Browsers should report isComposing: true for that keypress,
+      // but Safari has long fired compositionend before that keydown. So isComposing is already false,
+      // while keyCode is still 229.
+      //
+      /////////////////////////////////////////////////////////////////////////////
       event.keyCode !== 229
     ) {
-      commitChange(event.currentTarget.value)
+      const value = event.currentTarget.value
+
+      // Or use: commitChange(value)
+      if (value !== valueOnFocusRef.current) {
+        valueOnFocusRef.current = value
+        field.notify?.('change', name)
+      }
     }
     onKeyDown?.(event)
   }
@@ -126,6 +193,8 @@ export function Input({
   /* ======================
           return
   ====================== */
+  // # Ultimately, we want to apply all of the above behavior to a more sophisticated
+  // # JSX and Tailwind implementation, but for now this works to establish proof of concept.
 
   return (
     <div className='flex flex-col gap-1.5'>

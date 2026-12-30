@@ -56,7 +56,11 @@ export const isZodIssues = (value: unknown): value is ZodIssueLike[] => {
     const issue = item as Record<string, unknown>
 
     // Required properties that every ZodIssue has
-    return typeof issue.code === 'string' && Array.isArray(issue.path) && typeof issue.message === 'string'
+    return (
+      typeof issue.code === 'string' &&
+      Array.isArray(issue.path) &&
+      typeof issue.message === 'string'
+    )
   })
 }
 
@@ -118,7 +122,9 @@ export const ZOD_ROOT_ERROR_KEY = 'ZOD_ROOT_ERROR_KEY' // Collision unlikely wit
 //
 ///////////////////////////////////////////////////////////////////////////
 
-export const formatZodIssues = (issues: readonly Pick<ZodIssueLike, 'path' | 'message'>[]) => {
+export const formatZodIssues = (
+  issues: readonly Pick<ZodIssueLike, 'path' | 'message'>[]
+) => {
   // Map (not {}) so keys like 'constructor' or 'toString' can't collide with Object.prototype.
   const errorsMap = new Map<string, string[]>()
 
@@ -133,7 +139,9 @@ export const formatZodIssues = (issues: readonly Pick<ZodIssueLike, 'path' | 'me
     // which can technically contain symbols, and join throws a TypeError on a symbol. For normal
     // string and number paths the output is identical.
 
-    const key = issue.path.length ? issue.path.map(String).join('.') : ZOD_ROOT_ERROR_KEY
+    const key = issue.path.length
+      ? issue.path.map(String).join('.')
+      : ZOD_ROOT_ERROR_KEY
 
     const messages = errorsMap.get(key)
 
@@ -145,7 +153,12 @@ export const formatZodIssues = (issues: readonly Pick<ZodIssueLike, 'path' | 'me
   }
 
   // Object.fromEntries defines own properties, so odd keys are safe here too.
-  return Object.fromEntries(Array.from(errorsMap, ([key, messages]) => [key, messages.join(', ')] as const))
+  return Object.fromEntries(
+    Array.from(
+      errorsMap,
+      ([key, messages]) => [key, messages.join(', ')] as const
+    )
+  )
 }
 
 /* ======================
@@ -154,8 +167,8 @@ getSerializedZodErrors()
 // This utility is specifically for checking for Zod issues
 // that have been serialized into the error.message by
 // Tanstack Start from within a server function .validator().
-// Use this utility from within a catch block when consuming
-// a server function on the client.
+// Use this utility from within a catch block when consuming a
+// server function on the client.
 
 export const getSerializedZodErrors = (err: unknown) => {
   if (!(err instanceof Error)) {
