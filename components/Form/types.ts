@@ -1,5 +1,11 @@
-import type { FormEvent } from 'react'
 import type { z } from 'zod'
+
+export type ValidateOptions = {
+  name?: string | string[]
+  trigger?: FormValidateTrigger // 'input' | 'blur' | 'change' | 'focus' | 'submit' | 'manual'
+}
+
+export type FormattedErrors = Record<string, string>
 
 /** Events an input emits to the form. Mirrors Nuxt UI's `FormInputEvents`. */
 export type FormInputEvent = 'input' | 'blur' | 'change' | 'focus'
@@ -22,12 +28,12 @@ export type FormErrorWithId = {
 export interface FormSubmitEvent<Output> {
   /** Zod's parsed output — transforms like `trim()` are already applied. */
   data: Output
-  event: FormEvent<HTMLFormElement>
+  event: React.SubmitEvent<HTMLFormElement>
 }
 
 export interface FormErrorEvent {
   errors: FormErrorWithId[]
-  event: FormEvent<HTMLFormElement>
+  event: React.SubmitEvent<HTMLFormElement>
 }
 
 /** Emitted on every schema run (blur, input, change, submit or manual `validate()`). */
@@ -58,3 +64,19 @@ type FormStateValue<T> = T extends object
 export type FormState<S extends z.ZodType> = NonNullable<
   FormStateValue<z.input<S>>
 >
+
+/* ======================
+  FormAPI & FormElement
+====================== */
+
+export type FormAPI = {
+  errors: FormattedErrors
+  setErrors: (nextErrors: FormError[], name?: string | string[]) => void
+  clearErrors: (name?: string | string[] | undefined) => void
+  validate: (options?: ValidateOptions) => ValidateResult
+  submit: () => void
+}
+
+export type FormElement = HTMLFormElement & {
+  api: FormAPI
+}

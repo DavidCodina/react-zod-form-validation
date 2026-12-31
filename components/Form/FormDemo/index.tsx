@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { z } from 'zod'
 
@@ -8,7 +8,13 @@ import { Form } from '../'
 import { Input } from '../../Input'
 import { TracePanel, type TraceEntry } from './TracePanel'
 
-import type { FormSubmitEvent, FormValidateEvent } from '../'
+import type {
+  // FormSubmitEvent,
+
+  // FormAPI,
+  FormElement,
+  FormValidateEvent
+} from '../'
 
 /* ======================
           Zod
@@ -75,6 +81,9 @@ export function FormDemo() {
         state & refs
   ====================== */
 
+  // const formRef = useRef< (HTMLFormElement & { api: FormAPI }) | null>(null)
+  const formRef = useRef<FormElement | null>(null)
+
   const [state, setState] = useState<UserSchemaInput>(initialValues)
   // ! const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -127,142 +136,253 @@ export function FormDemo() {
   }
 
   /* ======================
+        useEffect()
+  ====================== */
+  // Test to see if formRef.current.api exists.
+
+  useEffect(() => {
+    if (formRef.current) {
+      const form = formRef.current
+
+      const api = form.api
+      console.log(api)
+    } else {
+      console.log('Could not find the Form API!')
+    }
+  }, [])
+
+  /* ======================
+        renderControls()
+  ====================== */
+
+  const renderControls = () => {
+    const buttonClasses = `min-w-30 px-2 py-1 rounded-md bg-primary text-white text-sm font-medium cursor-pointer shadow`
+
+    return (
+      <div className='flex  mb-6 justify-center items-center gap-2 flex-wrap'>
+        <button
+          className={buttonClasses}
+          onClick={() => {
+            const form = formRef.current
+            if (!form || !form.api) return
+
+            const errors = form.api.errors
+
+            // # This is a little clunky, but it works for now.
+            form.api.setErrors([
+              ...Object.entries(errors).map(([name, message]) => ({
+                name,
+                message
+              })),
+              {
+                name: 'firstName',
+                message: 'That name sucks!'
+              }
+            ])
+          }}
+        >
+          Set Errors
+        </button>
+
+        <button
+          className={buttonClasses}
+          onClick={() => {
+            const form = formRef.current
+            if (!form || !form.api) return
+
+            form.api.clearErrors('firstName')
+          }}
+        >
+          Clear First Name Error
+        </button>
+
+        <button
+          className={buttonClasses}
+          onClick={() => {
+            const form = formRef.current
+            if (!form || !form.api) return
+            form.api.clearErrors()
+          }}
+        >
+          Clear All Errors
+        </button>
+
+        <button
+          className={buttonClasses}
+          onClick={() => {
+            const form = formRef.current
+            if (!form || !form.api) return
+            form.api.validate()
+          }}
+        >
+          Validate
+        </button>
+
+        <button
+          className={buttonClasses}
+          onClick={() => {
+            const form = formRef.current
+            if (!form || !form.api) return
+            form.api.submit()
+          }}
+        >
+          Submit
+        </button>
+      </div>
+    )
+  }
+
+  /* ======================
+        renderForm()
+  ====================== */
+
+  const renderForm = () => {
+    return (
+      <Form
+        ref={formRef}
+        className='flex flex-wrap gap-6'
+        disabled={isSubmitting}
+        // ` eagerValidation={hasAttemptedSubmit}
+        // When does this happen?
+        onError={(formErrorEvent) => {
+          console.log('onError formErrorEvent:', formErrorEvent)
+        }}
+        // This ONLY runs if validation passes.
+        onSubmit={async (formSubmitEvent) => {
+          console.log('onSubmit formSubmitEvent', formSubmitEvent)
+          const { data, event: _event } = formSubmitEvent
+
+          if (isSubmitting) return
+          setIsSubmitting(true)
+
+          try {
+            // Stand-in for a network request so the loading state is visible.
+            await new Promise((resolve) => setTimeout(resolve, 1500))
+            setSubmitted(data)
+          } finally {
+            setIsSubmitting(false)
+          }
+        }}
+        ///////////////////////////////////////////////////////////////////////////
+        //
+        // This fires every time a validation attempt is made.
+        // For example, when the form validates on blur, we'll get:
+        //
+        //   {
+        //     trigger: 'blur',
+        //     name: 'firstName',
+        //     errors: [{ id: "form-_R_aindlb_-firstName", message: "First name is required", name: "firstName" }]
+        //     valid: false
+        //   }
+        //
+        // For blur and change events, errors will point to a single form field and
+        // the `valid` property will be relative to the single field.
+        //
+        // However, for submit events `valid` will be relative to the form and name will be null.
+        // because the errors can point to many fields.
+        // # This needs refining
+        //
+        ///////////////////////////////////////////////////////////////////////////
+
+        // Todo: just log the event to see what it gives us
+        // # onValidate={(event: FormValidateEvent) => { console.log(event) }
+        onValidate={(event: FormValidateEvent) => {
+          // console.log('event:', event)
+          nextTraceId.current += 1
+          const entry: TraceEntry = {
+            ...event,
+            id: nextTraceId.current,
+            at: Date.now()
+          }
+          setTrace((entries) => [entry, ...entries].slice(0, 12))
+        }}
+        schema={UserSchema}
+        state={state}
+        // # Test this.
+        // validateOn={['focus']}
+      >
+        <div className='flex-1 min-w-80'>
+          <section
+            aria-labelledby='demo-form-title'
+            className='rounded-2xl border bg-card text-card-foreground shadow-sm shadow-primary/5 p-6 space-y-6'
+          >
+            <Input
+              id='firstName-id'
+              name='firstName'
+              label='First name'
+              placeholder='Ada'
+              autoComplete='given-name'
+              value={state.firstName}
+              onValueChange={(value) => updateField('firstName', value)}
+            />
+
+            <Input
+              id='lastName-id'
+              name='lastName'
+              label='Last name'
+              placeholder='Lovelace'
+              autoComplete='family-name'
+              value={state.lastName}
+              onValueChange={(value) => updateField('lastName', value)}
+            />
+
+            {/* ✅ Changed: added the password fields. */}
+            <Input
+              id='password-id'
+              name='password'
+              // type='password'
+              label='Password'
+              autoComplete='new-password'
+              value={state.password}
+              onValueChange={(value) => updateField('password', value)}
+            />
+
+            <Input
+              id='confirmPassword-id'
+              name='confirmPassword'
+              // type='password'
+              label='Confirm password'
+              autoComplete='new-password'
+              value={state.confirmPassword}
+              onValueChange={(value) => updateField('confirmPassword', value)}
+            />
+
+            <button
+              type='submit'
+              disabled={isSubmitting}
+              className='flex uppercase w-full h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-70'
+            >
+              {isSubmitting ? (
+                <LoaderCircle
+                  aria-hidden='true'
+                  className='size-4 animate-spin'
+                />
+              ) : null}
+              {isSubmitting ? 'Submitting…' : 'Submit'}
+            </button>
+          </section>
+        </div>
+
+        <div className='flex-2 min-w-80'>
+          {/* This must be inside Form because internally it uses  useForm(). */}
+          <TracePanel
+            fields={['firstName', 'lastName', 'password', 'confirmPassword']}
+            trace={trace}
+            submitted={submitted}
+          />
+        </div>
+      </Form>
+    )
+  }
+
+  /* ======================
           return
   ====================== */
 
   return (
-    <Form
-      className='flex flex-wrap gap-6'
-      disabled={isSubmitting}
-      // ` eagerValidation={hasAttemptedSubmit}
-      // When does this happen?
-      onError={(formErrorEvent) => {
-        console.log('onError formErrorEvent:', formErrorEvent)
-      }}
-      // This ONLY runs if validation passes.
-      onSubmit={async (formSubmitEvent) => {
-        console.log('onSubmit formSubmitEvent', formSubmitEvent)
-        const { data, event: _event } = formSubmitEvent
-
-        if (isSubmitting) return
-        setIsSubmitting(true)
-
-        try {
-          // Stand-in for a network request so the loading state is visible.
-          await new Promise((resolve) => setTimeout(resolve, 1500))
-          setSubmitted(data)
-        } finally {
-          setIsSubmitting(false)
-        }
-      }}
-      ///////////////////////////////////////////////////////////////////////////
-      //
-      // This fires every time a validation attempt is made.
-      // For example, when the form validates on blur, we'll get:
-      //
-      //   {
-      //     trigger: 'blur',
-      //     name: 'firstName',
-      //     errors: [{ id: "form-_R_aindlb_-firstName", message: "First name is required", name: "firstName" }]
-      //     valid: false
-      //   }
-      //
-      // For blur and change events, errors will point to a single form field and
-      // the `valid` property will be relative to the single field.
-      //
-      // However, for submit events `valid` will be relative to the form and name will be null.
-      // because the errors can point to many fields.
-      // # This needs refining
-      //
-      ///////////////////////////////////////////////////////////////////////////
-
-      // Todo: just log the event to see what it gives us
-      // # onValidate={(event: FormValidateEvent) => { console.log(event) }
-      onValidate={(event: FormValidateEvent) => {
-        // console.log('event:', event)
-        nextTraceId.current += 1
-        const entry: TraceEntry = {
-          ...event,
-          id: nextTraceId.current,
-          at: Date.now()
-        }
-        setTrace((entries) => [entry, ...entries].slice(0, 12))
-      }}
-      schema={UserSchema}
-      state={state}
-      // # Test this.
-      // validateOn={['focus']}
-    >
-      <div className='flex-1 min-w-80'>
-        <section
-          aria-labelledby='demo-form-title'
-          className='rounded-2xl border bg-card text-card-foreground shadow-sm shadow-primary/5 p-6 space-y-6'
-        >
-          <Input
-            id='firstName-id'
-            name='firstName'
-            label='First name'
-            placeholder='Ada'
-            autoComplete='given-name'
-            value={state.firstName}
-            onValueChange={(value) => updateField('firstName', value)}
-          />
-
-          <Input
-            id='lastName-id'
-            name='lastName'
-            label='Last name'
-            placeholder='Lovelace'
-            autoComplete='family-name'
-            value={state.lastName}
-            onValueChange={(value) => updateField('lastName', value)}
-          />
-
-          {/* ✅ Changed: added the password fields. */}
-          <Input
-            id='password-id'
-            name='password'
-            // type='password'
-            label='Password'
-            autoComplete='new-password'
-            value={state.password}
-            onValueChange={(value) => updateField('password', value)}
-          />
-
-          <Input
-            id='confirmPassword-id'
-            name='confirmPassword'
-            // type='password'
-            label='Confirm password'
-            autoComplete='new-password'
-            value={state.confirmPassword}
-            onValueChange={(value) => updateField('confirmPassword', value)}
-          />
-
-          <button
-            type='submit'
-            disabled={isSubmitting}
-            className='flex uppercase w-full h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-70'
-          >
-            {isSubmitting ? (
-              <LoaderCircle
-                aria-hidden='true'
-                className='size-4 animate-spin'
-              />
-            ) : null}
-            {isSubmitting ? 'Submitting…' : 'Submit'}
-          </button>
-        </section>
-      </div>
-
-      <div className='flex-2 min-w-80'>
-        {/* This must be inside Form because internally it uses  useForm(). */}
-        <TracePanel
-          fields={['firstName', 'lastName', 'password', 'confirmPassword']}
-          trace={trace}
-          submitted={submitted}
-        />
-      </div>
-    </Form>
+    <>
+      {renderControls()}
+      {renderForm()}
+    </>
   )
 }

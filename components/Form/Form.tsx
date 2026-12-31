@@ -8,7 +8,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormHTMLAttributes,
   type ReactNode
 } from 'react'
 import type { z } from 'zod'
@@ -18,6 +17,8 @@ import { FormContext } from './FormContext'
 
 import type { FormContextValue } from './FormContext'
 import type {
+  ValidateOptions,
+  FormattedErrors,
   FormError,
   FormErrorEvent,
   FormErrorWithId,
@@ -39,9 +40,11 @@ const DEFAULT_VALIDATION_TRIGGER_EVENTS: FormInputEvent[] = [
 /* ======================
         Types
 ====================== */
+// # Should we instead use React.ComponentProps<'form'>
 
 export type FormProps<Schema extends z.ZodObject = z.ZodObject> = Omit<
-  FormHTMLAttributes<HTMLFormElement>, // # Should we instead use React.ComponentProps<'form'>
+  // Don't use FormHTMLAttributes<HTMLFormElement>. It doesn't know about ref.
+  React.ComponentProps<'form'>,
   'onSubmit' | 'onError' | 'children'
 > & {
   /**
@@ -76,10 +79,8 @@ export type FormProps<Schema extends z.ZodObject = z.ZodObject> = Omit<
   onValidate?: (event: FormValidateEvent) => void
   children?:
     | ReactNode
-    | ((props: { errors: FormErrorWithId[]; submitting: boolean }) => ReactNode)
+    | ((props: { errors: FormattedErrors; submitting: boolean }) => ReactNode)
 }
-
-type FormattedErrors = Record<string, string>
 
 /* ======================
         Utils
@@ -181,6 +182,11 @@ function useKeyedDebounce<Args extends unknown[]>(
 ///////////////////////////////////////////////////////////////////////////
 //
 // Todo:
+// # Ask AI to review the api implementation again (point 2)
+// https://claude.ai/chat/41374a3a-e027-3af1-8e70-5e47206c9c37
+// # Then check points 3,4,5
+//
+// # Pass new version in v0 and have it write multiple tests.
 //
 // # Review: useFormField()
 //
@@ -214,6 +220,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   validateOn = DEFAULT_VALIDATION_TRIGGER_EVENTS,
   eagerValidation = false,
   validateOnInputDelay = 300,
+  ref,
   ...formProps
 }: FormProps<Schema>) => {
   const autoId = useId()
@@ -225,7 +232,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   ====================== */
 
   // Passed to <form> then used to build the programmatic submit function.
-  const formRef = useRef<HTMLFormElement>(null)
+  const internalFormRef = useRef<HTMLFormElement>(null)
 
   const [submitting, setSubmitting] = useState(false)
 
@@ -410,10 +417,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   //   handleSubmit()            : validate({ trigger: 'submit' })
   //
   ///////////////////////////////////////////////////////////////////////////
-  type ValidateOptions = {
-    name?: string | string[]
-    trigger?: FormValidateTrigger // 'input' | 'blur' | 'change' | 'focus' | 'submit' | 'manual'
-  }
 
   const validate = useCallback(
     (options: ValidateOptions = {}): ValidateResult => {
@@ -780,7 +783,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // submits the form as if the user had clicked a submit button.
 
   const submit = useCallback(() => {
-    formRef.current?.requestSubmit()
+    internalFormRef.current?.requestSubmit()
   }, [])
 
   /* ======================
@@ -831,6 +834,20 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   )
 
   /* ======================
+          api
+  ====================== */
+  // # Eventually, we'll want to expose a reset() method that
+  // # completely resets touchedFields, blurredFields, dirtyFields, errorsObject, etc.
+
+  const api = {
+    errors: errorsObject,
+    setErrors,
+    clearErrors,
+    validate,
+    submit
+  }
+
+  /* ======================
       useLayoutEffect()
   ====================== */
   // useLayoutEffect runs before any useEffect from the same render,
@@ -850,13 +867,38 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         {...formProps}
         aria-busy={submitting || undefined}
         id={formId}
-        ref={formRef}
+        ref={(node) => {
+          if (node) {
+            ///////////////////////////////////////////////////////////////////////////
+            //
+            // Exposing an API:
+            //
+            // Base UI uses an actionsRef prop instead of so-called 'expando properties'
+            // on the node itself: https://base-ui.com/react/components/form#api-reference
+            //
+            // Nuxt UI seems to expose various methods and properties directly on the ref,
+            // without grouping them in an api: https://ui.nuxt.com/docs/components/form#expose
+            //
+            // See the types file for FormAPI and FormElement.
+            //
+            ///////////////////////////////////////////////////////////////////////////
+
+            node.api = api
+          }
+
+          if (ref && 'current' in ref) {
+            ref.current = node
+          } else if (typeof ref === 'function') {
+            ref?.(node)
+          }
+          internalFormRef.current = node
+        }}
         // Native constraint validation would block the submit event before Zod ever runs.
         noValidate
         onSubmit={handleSubmit}
       >
         {typeof children === 'function'
-          ? children({ errors, submitting })
+          ? children({ errors: errorsObject, submitting })
           : children}
       </form>
     </FormContext.Provider>

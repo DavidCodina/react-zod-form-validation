@@ -5,6 +5,8 @@ export { FormContext, useForm, useFormField } from './FormContext'
 export type { FormContextValue } from './FormContext'
 
 export type {
+  FormAPI,
+  FormElement,
   FormError,
   FormErrorEvent,
   FormErrorWithId,
