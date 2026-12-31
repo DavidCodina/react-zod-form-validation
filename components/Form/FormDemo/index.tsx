@@ -14,15 +14,57 @@ import type { FormSubmitEvent, FormValidateEvent } from '../'
           Zod
 ====================== */
 
-const userSchema = z.object({
-  firstName: z.string().trim().min(1, 'First name is required'),
-  lastName: z.string().trim().min(1, 'Last name is required')
-})
+// !  const userSchema = z.object({
+// !   firstName: z.string().trim().min(1, 'First name is required'),
+// !   lastName: z.string().trim().min(1, 'Last name is required')
+// ! })
 
-type UserInput = z.input<typeof userSchema>
-type User = z.output<typeof userSchema>
+// ✅ Changed: added password, confirmPassword and the cross-field refine.
+// const userSchema = z
+//   .object({
+//     firstName: z.string().trim().min(1, 'First name is required'),
+//     lastName: z.string().trim().min(1, 'Last name is required'),
+//     password: z.string().min(5, 'Password must be at least 5 characters'),
+//     confirmPassword: z.string().min(1, 'Confirm your password')
+//   })
+//   .refine(
+//     // An empty confirmPassword is left to min(1), so it gets only one message.
+//     (data) => !data.confirmPassword || data.password === data.confirmPassword,
+//     {
+//       message: "Passwords don't match",
+//       path: ['confirmPassword'],
+//       // Run even when other fields fail, so <Form>
+//       // doesn't mistake a skipped rule for a passing one.
+//       when: () => true
+//     }
+//   )
 
-const initialValues: UserInput = { firstName: '', lastName: '' }
+// type UserInput = z.input<typeof userSchema>
+// type User = z.output<typeof userSchema>
+
+// // ✅ Changed: initial values for the new fields.
+// const initialValues: UserInput = {
+//   firstName: '',
+//   lastName: '',
+//   password: '',
+//   confirmPassword: ''
+// }
+
+// type User = z.output<typeof userSchema>
+
+type UserSchemaInput = {
+  firstName: string
+  lastName: string
+  password: string
+  confirmPassword: string
+}
+
+const initialValues: UserSchemaInput = {
+  firstName: '',
+  lastName: '',
+  password: '',
+  confirmPassword: ''
+}
 
 /* ========================================================================
 
@@ -33,39 +75,55 @@ export function FormDemo() {
         state & refs
   ====================== */
 
-  const [state, setState] = useState<UserInput>(initialValues)
-  const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
+  const [state, setState] = useState<UserSchemaInput>(initialValues)
+  // ! const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [submitted, setSubmitted] = useState<User | null>(null)
+  const [submitted, setSubmitted] = useState<UserSchemaInput | null>(null)
   const [trace, setTrace] = useState<TraceEntry[]>([])
 
   const nextTraceId = useRef(0)
 
   /* ======================
+          Zod
+  ====================== */
+
+  const UserSchema = z.object({
+    firstName: z.string().trim().min(1, 'First name is required'),
+    lastName: z.string().trim().min(1, 'Last name is required'),
+    password: z.string().min(5, 'Password must be at least 5 characters'),
+    confirmPassword: z
+      .string()
+      .min(1, 'Confirm your password')
+      .refine(
+        (value) => {
+          return value === state.password
+        },
+        {
+          error: 'The passwords must match',
+          when: () => true
+        }
+      )
+  })
+
+  // .refine(
+  //   // An empty confirmPassword is left to min(1), so it gets only one message.
+  //   (data) => !data.confirmPassword || data.password === data.confirmPassword,
+  //   {
+  //     message: "Passwords don't match",
+  //     path: ['confirmPassword'],
+  //     // Run even when other fields fail, so <Form>
+  //     // doesn't mistake a skipped rule for a passing one.
+  //     when: () => true
+  //   }
+  // )
+
+  /* ======================
         updateField()
   ====================== */
 
-  function updateField(field: keyof UserInput, value: string) {
+  function updateField(field: keyof UserSchemaInput, value: string) {
     setSubmitted(null)
     setState((current) => ({ ...current, [field]: value }))
-  }
-
-  /* ======================
-        handleSubmit()
-  ====================== */
-
-  async function handleSubmit({ data }: FormSubmitEvent<User>) {
-    if (isSubmitting) return
-    setIsSubmitting(true)
-
-    try {
-      // Stand-in for a network request so the loading state is visible.
-      await new Promise((resolve) => setTimeout(resolve, 600))
-      setSubmitted(data)
-      setHasAttemptedSubmit(false)
-    } finally {
-      setIsSubmitting(false)
-    }
   }
 
   /* ======================
@@ -76,15 +134,27 @@ export function FormDemo() {
     <Form
       className='flex flex-wrap gap-6'
       disabled={isSubmitting}
-      eagerValidation={hasAttemptedSubmit}
-      // # When does this happen?
-      onError={(value) => {
-        console.log('onError value:', value)
-        // Mirrors `:eager-validation="hasAttemptedSubmit"` from the Nuxt version:
-        // after the first failed submit, keystrokes validate even without a blur.
-        setHasAttemptedSubmit(true)
+      // ` eagerValidation={hasAttemptedSubmit}
+      // When does this happen?
+      onError={(formErrorEvent) => {
+        console.log('onError formErrorEvent:', formErrorEvent)
       }}
-      onSubmit={handleSubmit}
+      // This ONLY runs if validation passes.
+      onSubmit={async (formSubmitEvent) => {
+        console.log('onSubmit formSubmitEvent', formSubmitEvent)
+        const { data, event: _event } = formSubmitEvent
+
+        if (isSubmitting) return
+        setIsSubmitting(true)
+
+        try {
+          // Stand-in for a network request so the loading state is visible.
+          await new Promise((resolve) => setTimeout(resolve, 1500))
+          setSubmitted(data)
+        } finally {
+          setIsSubmitting(false)
+        }
+      }}
       ///////////////////////////////////////////////////////////////////////////
       //
       // This fires every time a validation attempt is made.
@@ -105,6 +175,9 @@ export function FormDemo() {
       // # This needs refining
       //
       ///////////////////////////////////////////////////////////////////////////
+
+      // Todo: just log the event to see what it gives us
+      // # onValidate={(event: FormValidateEvent) => { console.log(event) }
       onValidate={(event: FormValidateEvent) => {
         // console.log('event:', event)
         nextTraceId.current += 1
@@ -115,7 +188,7 @@ export function FormDemo() {
         }
         setTrace((entries) => [entry, ...entries].slice(0, 12))
       }}
-      schema={userSchema}
+      schema={UserSchema}
       state={state}
       // # Test this.
       // validateOn={['focus']}
@@ -145,6 +218,27 @@ export function FormDemo() {
             onValueChange={(value) => updateField('lastName', value)}
           />
 
+          {/* ✅ Changed: added the password fields. */}
+          <Input
+            id='password-id'
+            name='password'
+            // type='password'
+            label='Password'
+            autoComplete='new-password'
+            value={state.password}
+            onValueChange={(value) => updateField('password', value)}
+          />
+
+          <Input
+            id='confirmPassword-id'
+            name='confirmPassword'
+            // type='password'
+            label='Confirm password'
+            autoComplete='new-password'
+            value={state.confirmPassword}
+            onValueChange={(value) => updateField('confirmPassword', value)}
+          />
+
           <button
             type='submit'
             disabled={isSubmitting}
@@ -164,7 +258,7 @@ export function FormDemo() {
       <div className='flex-2 min-w-80'>
         {/* This must be inside Form because internally it uses  useForm(). */}
         <TracePanel
-          fields={['firstName', 'lastName']}
+          fields={['firstName', 'lastName', 'password', 'confirmPassword']}
           trace={trace}
           submitted={submitted}
         />

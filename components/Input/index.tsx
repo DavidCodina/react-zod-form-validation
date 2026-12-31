@@ -191,6 +191,23 @@ export function Input({
   }
 
   /* ======================
+        renderError()
+  ====================== */
+
+  const renderError = () => {
+    if (!field.error) return null
+
+    return (
+      <p
+        id={field.errorId}
+        className='animate-in text-sm leading-5 font-medium text-destructive duration-200 fade-in-0 slide-in-from-top-1'
+      >
+        {field.error}
+      </p>
+    )
+  }
+
+  /* ======================
           return
   ====================== */
   // # Ultimately, we want to apply all of the above behavior to a more sophisticated
@@ -243,16 +260,7 @@ export function Input({
         ) : null}
       </div>
 
-      <div className='min-h-5'>
-        {field.error ? (
-          <p
-            id={field.errorId}
-            className='animate-in text-sm leading-5 font-medium text-destructive duration-200 fade-in-0 slide-in-from-top-1'
-          >
-            {field.error}
-          </p>
-        ) : null}
-      </div>
+      {renderError()}
     </div>
   )
 }

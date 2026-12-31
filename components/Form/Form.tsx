@@ -44,24 +44,30 @@ export type FormProps<Schema extends z.ZodObject = z.ZodObject> = Omit<
   FormHTMLAttributes<HTMLFormElement>, // # Should we instead use React.ComponentProps<'form'>
   'onSubmit' | 'onError' | 'children'
 > & {
-  /** Zod schema the form state is validated against. */
+  /**
+   * Zod schema the form state is validated against. Object-level refines that
+   * compare fields should set `when: () => true` (Zod 4), so they aren't skipped
+   * while other fields are failing.
+   */
   schema: Schema
   /** Form values, owned by the parent — the form only reads them. */
   state: FormState<Schema>
 
-  // I don't love this naming convention. validationTriggerEvents would be more appropriate.
-  // However, I'm modeling this Form after the Nuxt UI UForm component, which does actually
-  // use that prop name: https://ui.nuxt.com/docs/components/form#api
+  // ^ I don't love this naming convention. validationTriggerEvents would be more appropriate.
+  // ^ However, I'm modeling this Form after the Nuxt UI UForm component, which does actually
+  // ^ use that prop name: https://ui.nuxt.com/docs/components/form#api
+
   /**
    * Input events that trigger validation.
-   * `input` = every keystroke (debounced, only after the field has been blurred);
+   * `input` = every keystroke (debounced, only once the field has been blurred
+   * or validated);
    * `blur` = leaving a field; `change` = the native commit event (modified field,
    * on blur or Enter); `focus` = entering a field. Submit always validates.
    */
   validateOn?: FormInputEvent[]
   /** Debounce in ms applied to validation triggered by keystrokes. */
   validateOnInputDelay?: number
-  /** Also validate on `input` before the field has been blurred (Nuxt's eagerValidation). */
+  /** Also validate on `input` for fields never blurred or validated (Nuxt's eagerValidation). */
   eagerValidation?: boolean
   disabled?: boolean
   onSubmit?: (event: FormSubmitEvent<z.output<Schema>>) => void | Promise<void>
@@ -94,7 +100,7 @@ function matchesNames(key: string, names: string[] | null) {
   // filter then consider any and all values to be a match.
   if (!names) return true
   // Why the || key.startsWith(`${name}.`) part?
-  // Presumably because formatZodErrors can give us back nested errors.
+  // So 'tags' also matches nested errors such as 'tags.0'.
   return names.some((name) => key === name || key.startsWith(`${name}.`))
 }
 
@@ -117,11 +123,11 @@ function hasSameErrors(first: FormattedErrors, second: FormattedErrors) {
 /* ======================
         Hooks
 ====================== */
-// ✅ Changed: the per-field timer logic now lives in this hook. It always calls
-// the LATEST callback, so a pending timer can't validate against an old schema
-// or call an old onValidate.
 
-/** Debounces a callback separately for each key. Pending timers are cancelled on unmount. */
+/**
+ * Debounces a callback separately for each key. Always calls the latest callback.
+ * Pending timers are cancelled on unmount.
+ */
 function useKeyedDebounce<Args extends unknown[]>(
   callback: (key: string, ...args: Args) => void
 ) {
@@ -178,8 +184,7 @@ function useKeyedDebounce<Args extends unknown[]>(
 //
 // # Review: useFormField()
 //
-// # Review: cancelInputValidation()
-
+// # Review: useKeyedDebounce()
 //
 // # Review: handleSubmit()
 //
@@ -191,96 +196,9 @@ function useKeyedDebounce<Args extends unknown[]>(
 //
 // # Review: https://ui.nuxt.com/docs/components/form#api
 //
-// # Update the Input implemenation. At present it's just kind of thrown together
+// # Update the Input implementation. At present it's just kind of thrown together
 //
 // # Review the semantics of some of the naming conventions that use 'input'/'Input' rather than 'field'/'Field'.
-//
-///////////////////////////////////////////////////////////////////////////
-
-///////////////////////////////////////////////////////////////////////////
-//
-// Todo: Test with a password/confirmPassword implementation.
-//
-// The code does what it was designed to do, but the design assumes that a missing error means the rule passed.
-// Your schema has to make that true, so treat it as a requirement of Form and document it.
-//
-// HOW FIELD-LEVEL VALIDATION WORKS
-// Every run checks the WHOLE state against the schema. When a run targets a
-// field (e.g. the user blurs `password`):
-//   - The targeted field's errors can be added, updated or removed.
-//   - Other fields' errors can be updated or removed, but never added. This
-//     avoids showing errors on fields the user isn't working on.
-//   - Errors set with setErrors() on other fields are left alone.
-// Submit targets the whole form and replaces all errors.
-//
-// PASSWORD / CONFIRMPASSWORD
-// The mismatch rule compares two fields, so it goes on the object, and `path`
-// says which field displays the error:
-//
-//   const schema = z
-//     .object({
-//       password: z.string().min(8, 'At least 8 characters'),
-//       confirmPassword: z.string().min(1, 'Confirm your password')
-//     })
-//     .refine((data) => data.password === data.confirmPassword, {
-//       message: "Passwords don't match",
-//       path: ['confirmPassword'],
-//       when: () => true // REQUIRED, see "The flaw" below (Zod 4)
-//     })
-//
-// Expected behavior:
-//   1. Blur confirmPassword with a mismatch: the error appears under it.
-//   2. Fix it by editing password: the error clears when password is validated.
-//   3. Change password so they no longer match: no NEW error appears under
-//      confirmPassword until it is validated again or the form is submitted.
-//   4. Submit with a mismatch: always blocked.
-//
-// THE FLAW (why `when` is needed)
-// By default, Zod skips an object-level refine if certain other checks have
-// already failed, such as a missing value, a wrong type, or a z.literal() or
-// z.enum() mismatch (e.g. an unchecked z.literal(true) terms box). The result
-// then has no "Passwords don't match" error even though they don't match.
-// validate() can't tell "passed" from "never ran", so validating another field
-// would wrongly remove the message. Submit is still blocked.
-//
-// `when: () => true` makes the rule run every time. Because it can then receive
-// missing or invalid values, a refine must not throw on them. A plain ===
-// comparison is safe.
-//
-// This applies to EVERY object-level refine used with <Form>, not just passwords.
-//
-/////////////////////////
-//
-// And this is how someone would use it:
-//
-// const [state, setState] = useState({ password: '', confirmPassword: '' })
-//
-// <Form schema={schema} state={state} onSubmit={({ data }) => console.log(data)}>
-//   <Input
-//     name='password'
-//     type='password'
-//     label='Password'
-//     value={state.password}
-//     onValueChange={(password) => setState((s) => ({ ...s, password }))}
-//   />
-//   <Input
-//     name='confirmPassword'
-//     type='password'
-//     label='Confirm password'
-//     value={state.confirmPassword}
-//     onValueChange={(confirmPassword) =>
-//       setState((s) => ({ ...s, confirmPassword }))
-//     }
-//   />
-//   <button type='submit'>Create account</button>
-// </Form>
-//
-//
-// Each name must match both the schema key and the property in state.
-// The behaviors in the comment are what I expect from reading the code,
-// so keep the Todo until you've tried them. To test the flaw specifically,
-// add the z.literal(true) terms field, get the mismatch showing, then blur
-// password without fixing it, with and without when.
 //
 ///////////////////////////////////////////////////////////////////////////
 
@@ -347,19 +265,25 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // Setter used by setErrors(), clearErrors() and validate()
   const [errorsObject, setErrorsObject] = useState<FormattedErrors>({})
 
-  // ✅ Changed: remembers which errors were added through setErrors()
+  // Remembers which errors were added through setErrors()
   // (e.g. from a server), so validating a different field doesn't throw them away.
   const manualErrorKeysRef = useRef(new Set<string>())
 
+  // Fields that have been validated at least once. Their errors stay
+  // live, whichever field triggers the next run.
+  const validatedFieldsRef = useRef(new Set<string>())
+
   ///////////////////////////////////////////////////////////////////////////
   //
-  // Used by registerField() below to set inputIdsRef.current
-  // Then used to set id in toErrorList()
-  //
   // Maps each field name to its input's DOM id. Fields add themselves through
-  // registerField() and are removed when they unmount. toErrorList() uses the
-  // map to attach an id to each error. It's a ref because registering a field
-  // shouldn't re-render the form.
+  // registerField() and are removed when they unmount.
+  //
+  // Used by:
+  //   - toErrorList(), to attach an id to each error.
+  //   - validate(), so a whole-form run can mark every mounted field as
+  //     validated.
+  //
+  // It's a ref because registering a field shouldn't re-render the form.
   //
   ///////////////////////////////////////////////////////////////////////////
   const inputIdsRef = useRef(new Map<string, string>())
@@ -368,41 +292,16 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   //
   // Why not use `state` directly?
   //
-  // Each render gets its own `state` value. On a keystroke, Input calls
-  // onValueChange() and then immediately notify(), before React has re-rendered.
-  // So the debounced timer is created by functions from the OLD render. If they
-  // read `state` directly, they would validate the value from before the latest
-  // keystroke, even though the timer fires 300ms later (by default).
+  // validate() would have to list `state` as a dependency, giving it a new
+  // identity on every keystroke. notify() and contextValue depend on validate(),
+  // so they would change too.
   //
-  // A ref is the same object across renders. A useLayoutEffect below copies each
-  // new `state` into it, so when the timer fires, validate() reads the latest
-  // rendered value.
+  // Reading from a ref keeps validate() stable as values change, and even an
+  // older reference to validate() sees the latest rendered values. A
+  // useLayoutEffect below copies each new `state` into the ref.
   //
   ///////////////////////////////////////////////////////////////////////////
   const stateRef = useRef(state)
-
-  ///////////////////////////////////////////////////////////////////////////
-  //
-  // Iniitially, I thought it would help to ref out schema, onValidate and validateOn.
-  //
-  //   const schemaRef = useRef(schema)
-  //   const onValidateRef = useRef(onValidate)
-  //   const validateOnRef = useRef(validateOn)
-  //
-  // The idea was that this would (indirectly) help keep contextValue more stable by
-  // keeping them out of the dependency arrays of validatte() and notify().
-  //
-  // The whole goal of keeping contextValue stable is to prevent unnecessary child
-  // renders (e.g., input fields, etc.). However, if schema, onValidate or validateOn
-  // props do change, then that automatically causes <Form> iteself to rerender and the
-  // entire subtree will re-render with it. Essentially that means those refs would make
-  // no difference at all
-  //
-  // ✅ Changed: added note. Re-renders aren't the only concern: a timer that is
-  // already pending would keep the old schema and onValidate. useKeyedDebounce
-  // handles that by keeping the latest callback in a ref.
-  //
-  ///////////////////////////////////////////////////////////////////////////
 
   /* ======================
         toErrorList()
@@ -471,7 +370,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
          getErrors()
   ====================== */
-  // This is passed into contextValue, but currently never consumed.
+  // Exposed to consumers through useForm(), but currently not consumed anywhere...
   // # Worth testing to see what it looks like...
 
   const getErrors = useCallback(
@@ -487,31 +386,30 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   ====================== */
   ///////////////////////////////////////////////////////////////////////////
   //
-  // This function validates the form state against the Zod then updates the errors.
+  // Validates the form state against the schema and updates the errors.
   //
-  // The WHOLE state is parsed on every run. Passing a `name` array doesn't reduce
-  // the validation work; it limits which errors the run is allowed to affect:
+  // The WHOLE state is parsed on every run. `name` doesn't reduce that work; it
+  // says which fields the run is targeting:
   //
   //  - With `name`: errors for those fields (and their nested children) are
-  //    replaced with this run's results.
-  //    ✅ Changed: other fields' errors are cleared if they're now resolved (or
-  //    get the latest message), but no new ones are added. Errors from
-  //    setErrors() are left as they were.
+  //    replaced with this run's results. Previously validated fields are
+  //    refreshed too, so their errors can appear, change or clear. Fields never
+  //    validated get no new errors, and setErrors() errors on other fields are
+  //    left as they were.
   //
-  //  - Without `name` (e.g. on submit): all errors are replaced.
+  //  - Without `name` (e.g. on submit): all errors are replaced, and every
+  //    mounted field counts as validated from then on.
   //
   // The returned `valid` and `errors` cover only the targeted fields, while
   // `data` is non-null only if the entire schema passes.
   //
   // Called within:
   //
-  //   ✅ Changed: the debounced paths now go through useKeyedDebounce.
   //   useKeyedDebounce          : validate({ name, trigger })  ('input' and 'change')
   //   notify()                  : validate({ name, trigger: event })
   //   handleSubmit()            : validate({ trigger: 'submit' })
   //
   ///////////////////////////////////////////////////////////////////////////
-
   type ValidateOptions = {
     name?: string | string[]
     trigger?: FormValidateTrigger // 'input' | 'blur' | 'change' | 'focus' | 'submit' | 'manual'
@@ -533,6 +431,23 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         ? {}
         : formatZodErrors(result.error as z.ZodError)
 
+      // Remember what has been validated. A whole-form run covers
+      // every mounted field, plus any error without a field.
+      const validatedNow = namesArray ?? [
+        ...inputIdsRef.current.keys(),
+        ...Object.keys(formattedErrors)
+      ]
+
+      for (const name of validatedNow) {
+        validatedFieldsRef.current.add(name)
+      }
+      const liveNames = Array.from(validatedFieldsRef.current)
+
+      for (const key of Array.from(manualErrorKeysRef.current)) {
+        if (matchesNames(key, namesArray))
+          manualErrorKeysRef.current.delete(key)
+      }
+
       // 3. Update errorsObject state
       setErrorsObject((prevErrorsObject) => {
         let newErrorsObject: FormattedErrors = formattedErrors
@@ -540,26 +455,34 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         if (namesArray) {
           newErrorsObject = {}
 
-          // ✅ Changed: fixes stale cross-field errors (e.g. confirmPassword).
-          // For each previous error on a field NOT being validated: keep it if it
-          // came from setErrors(). Otherwise keep it only if the schema still
-          // reports it, using the latest message.
-          for (const [prevKey, message] of Object.entries(prevErrorsObject)) {
-            if (matchesNames(prevKey, namesArray)) continue
+          ///////////////////////////////////////////////////////////////////////////
+          //
+          // Why should we refresh fields this run doesn't target? Some rules compare
+          // fields, so editing one can change another's error. With password
+          // and confirmPassword, changing password can create or resolve the
+          // error shown under confirmPassword. Only previously validated fields
+          // get new errors, so untouched fields stay quiet.
+          //
+          ///////////////////////////////////////////////////////////////////////////
 
-            if (manualErrorKeysRef.current.has(prevKey)) {
+          // Keep setErrors() errors on fields this run doesn't target.
+          for (const [prevKey, message] of Object.entries(prevErrorsObject)) {
+            if (
+              !matchesNames(prevKey, namesArray) &&
+              manualErrorKeysRef.current.has(prevKey)
+            ) {
               newErrorsObject[prevKey] = message
-            } else if (prevKey in formattedErrors) {
-              newErrorsObject[prevKey] = formattedErrors[prevKey]
             }
           }
 
-          // For each error from formattedErrors (i.e., this schema run), copy it into
-          // newErrorsObject ONLY if its key matches one of the names being validated.
-          // Errors for other fields are ignored. A validated field that now passes has
-          // no entry in formattedErrors, so its old error stays cleared.
+          // Show schema errors for targeted fields and for any field validated before.
           for (const [key, message] of Object.entries(formattedErrors)) {
-            if (matchesNames(key, namesArray)) newErrorsObject[key] = message
+            const targeted = matchesNames(key, namesArray)
+            if (!targeted && manualErrorKeysRef.current.has(key)) continue
+
+            if (targeted || matchesNames(key, liveNames)) {
+              newErrorsObject[key] = message
+            }
           }
         }
 
@@ -581,25 +504,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       // 5. fieldsAreValid refers only to the fields being validated.
       // Other fields in the form may still be failing.
       const fieldsAreValid = errorList.length === 0
-
-      ///////////////////////////////////////////////////////////////////////////
-      //
-      // In the demo instance we do this, which is admittedly a little hard to follow:
-      //
-      //   onValidate={(event: FormValidateEvent) => {
-      //     nextTraceId.current += 1
-      //     const entry: TraceEntry = {
-      //       ...event,
-      //       id: nextTraceId.current,
-      //       at: Date.now()
-      //     }
-      //     setTrace((entries) => [entry, ...entries].slice(0, 12))
-      //   }}
-      //
-      // Todo: just log the event to see what it gives us
-      // # onValidate={(event: FormValidateEvent) => { console.log(event) }
-      //
-      ///////////////////////////////////////////////////////////////////////////
 
       // 6. Describe this run for the onValidate callback. `name` mirrors what was
       // targeted: null for the whole form, a string for a single name, or an array
@@ -631,9 +535,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     [schema, onValidate, toErrorList]
   )
 
-  // ✅ Changed: one per-field debouncer replaces the three functions above.
-  // Each field has its own timer, and scheduling again restarts it. When a timer
-  // fires, the latest validate() runs and reads the latest state from stateRef.
+  // One debounce timer per field. When it fires, the latest validate() runs.
   const {
     schedule: scheduleValidation,
     cancel: cancelValidation,
@@ -657,7 +559,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       return () => {
         if (inputIdsRef.current.get(name) === fieldId) {
           inputIdsRef.current.delete(name)
-          // ✅ Changed: a removed field's pending validation is cancelled.
+
+          // Don't validate a field that has been removed.
           cancelValidation(name)
         }
       }
@@ -668,17 +571,17 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
         setErrors()
   ====================== */
-  // Passed into contextValue, but then never consumed anywhere...
+  // Exposed to consumers through useForm(), but currently not consumed anywhere...
   // # Worth testing to see what it looks like...
 
   const setErrors = useCallback(
     (nextErrors: FormError[], name?: string | string[]) => {
       const names = toNames(name)
 
-      // ✅ Changed: cancel pending validations so they can't overwrite these errors.
+      // Cancel pending validations so they can't overwrite these errors.
       cancelValidationWhere((key) => matchesNames(key, names))
 
-      // ✅ Changed: record which errors were set manually.
+      // Record which errors were set manually.
       for (const key of Array.from(manualErrorKeysRef.current)) {
         if (matchesNames(key, names)) manualErrorKeysRef.current.delete(key)
       }
@@ -710,21 +613,29 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
         clearErrors()
   ====================== */
-  // Passed into contextValue, but then never consumed anywhere...
+  // Exposed to consumers through useForm(), but currently not consumed anywhere...
+  //
   // # Worth testing to see what it looks like...
   // # This is probably something we want to expose through an apiRef.
   // # Alternatively, we may want something like a resetForm() function.
-  // # that completely wipes touchedFields, blurredFields, dirtyFields, errorsObject, etc.
+  // # that completely wipes touchedFields, blurredFields, dirtyFields,
+  // # errorsObject, validatedFieldsRef, manualErrorKeysRef, etc.
 
   const clearErrors = useCallback(
     (name?: string | string[]) => {
       const names = toNames(name)
 
-      // ✅ Changed: cancel pending validations so a cleared error can't reappear,
+      // Cancel pending validations so a cleared error can't reappear,
       // and forget any matching manual errors.
       cancelValidationWhere((key) => matchesNames(key, names))
       for (const key of Array.from(manualErrorKeysRef.current)) {
         if (matchesNames(key, names)) manualErrorKeysRef.current.delete(key)
+      }
+
+      // Cleared fields are no longer live, so validating another field
+      // won't bring their errors back.
+      for (const key of Array.from(validatedFieldsRef.current)) {
+        if (matchesNames(key, names)) validatedFieldsRef.current.delete(key)
       }
 
       if (!names) {
@@ -749,7 +660,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
           notify()
   ====================== */
   // notify() receives the event string (e.g., 'blur') and the field attribute name.
-  // # Possibly rename this function...
 
   const notify = useCallback(
     (event: FormInputEvent, name: string) => {
@@ -778,17 +688,21 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       }
 
       if (event === 'input') {
-        // Keystrokes only revalidate a field that has been blurred once (or when validation is eager).
-        if (!eagerValidation && !blurredFields.includes(name)) {
+        // Keystrokes validate a field that has been blurred
+        // or validated once (or when validation is eager).
+        if (
+          !eagerValidation &&
+          !blurredFields.includes(name) &&
+          !validatedFieldsRef.current.has(name)
+        ) {
           return
         }
 
-        // ✅ Changed: uses the debouncer.
         scheduleValidation(name, validateOnInputDelay, 'input')
         return
       }
 
-      // ✅ Changed: 'change' waits one tick. A control that calls onValueChange()
+      // 'change' waits one tick. A control that calls onValueChange()
       // and notify('change') in the same handler hasn't re-rendered yet, so
       // validating now would read the old value.
       if (event === 'change') {
@@ -796,8 +710,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         return
       }
 
-      // ✅ Changed: only the function name. This still clears just this field's
-      // pending timer. Other fields' timers keep running.
+      // Validating now, so drop this field's pending timer.
       cancelValidation(name)
 
       validate({ name, trigger: event })
@@ -805,7 +718,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     [
       blurredFields,
       eagerValidation,
-      // ✅ Changed: dependencies for the debouncer.
       scheduleValidation,
       cancelValidation,
       validateOnInputDelay,
@@ -826,7 +738,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     }
 
     // Submit validates the whole form, so pending keystroke validations are redundant.
-    // ✅ Changed: uses the debouncer.
     cancelAllValidation()
 
     submittingRef.current = true
@@ -863,7 +774,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
           submit()
   ====================== */
-  // Passed into contextValue, but then never consumed anywhere...
+  // Exposed to consumers through useForm(), but currently not consumed anywhere...
+  //
   // requestSubmit() is a built-in browser method on form elements that
   // submits the form as if the user had clicked a submit button.
 
@@ -919,7 +831,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   )
 
   /* ======================
-      useLayoutEffect()()
+      useLayoutEffect()
   ====================== */
   // useLayoutEffect runs before any useEffect from the same render,
   // so a child's useEffect that calls validate() sees the new values.
