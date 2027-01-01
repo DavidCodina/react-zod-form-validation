@@ -2,8 +2,10 @@
 @import 'tw-animate-css';
 
 @theme inline {
-  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans:
+    var(--font-archivo), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono:
+    var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -17,8 +19,13 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -56,6 +63,10 @@
   --accent-foreground: #14201b;
   --destructive: #c13a1e;
   --destructive-foreground: #fff8f5;
+
+  --success: var(--color-green-500);
+  --success-foreground: #fff8f5;
+
   --border: #d3dcd4;
   --input: #b9c7bd;
   --ring: #114b3a;

@@ -25,6 +25,62 @@ export interface InputProps extends Omit<
   disabled?: boolean
 }
 
+export const FIELD_BOX_SHADOW_MIXIN = `
+shadow-xs
+`
+
+const FIELD_FOCUS_VISIBLE_MIXIN = `
+focus-visible:shadow-none
+focus-visible:border-blue-500
+focus-visible:ring-[3px]
+focus-visible:ring-blue-500/40
+`
+
+const FIELD_VALID_MIXIN = `
+not-disabled:border-success
+focus-visible:border-success
+focus-visible:ring-success/40
+`
+
+const FIELD_INVALID_MIXIN = `
+not-disabled:border-destructive
+focus-visible:border-destructive
+focus-visible:ring-destructive/40
+`
+
+// disabled:cursor-not-allowed works for now, but it could get you into trouble.
+// It's more common (e.g., Bootstrap) to use pointer-events:none.
+const FIELD_DISABLED_MIXIN = `
+disabled:cursor-not-allowed 
+disabled:opacity-65
+`
+
+// h-11 pr-10 pl-3.5
+// shadow-xs
+const baseClasses = `
+flex bg-card
+w-full min-w-0 
+[&:not([type='file'])]:px-[0.5em]
+[&:not([type='file'])]:py-[0.25em]
+rounded-[0.375em]
+border outline-none
+placeholder:text-muted-foreground
+transition-[color,border-color,box-shadow]
+file:text-primary-foreground 
+file:bg-primary
+file:border-r
+file:border-border
+file:font-medium
+file:px-[0.5em]
+file:py-[0.25em]
+file:inline-flex
+${FIELD_BOX_SHADOW_MIXIN}
+${FIELD_FOCUS_VISIBLE_MIXIN}
+${FIELD_DISABLED_MIXIN}
+
+text-base
+`
+
 /* ========================================================================
 
 ======================================================================== */
@@ -55,7 +111,8 @@ export function Input({
   const isSubmitting = field.isSubmitting ?? false
 
   const invalid = Boolean(field.error)
-  const valid = !invalid && field.blurred && value.trim().length > 0
+  // ! This last part seemed presumptuous, so I removed it: && value.trim().length > 0
+  const valid = !invalid && field.blurred
 
   const describedBy =
     [inputProps['aria-describedby'], field.errorId].filter(Boolean).join(' ') ||
@@ -218,7 +275,7 @@ export function Input({
       {label ? (
         <label
           htmlFor={field.id}
-          className='font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground'
+          className='font-mono text-xs font-medium uppercase tracking-[0.14em] text-primary'
         >
           {label}
         </label>
@@ -238,12 +295,10 @@ export function Input({
           onBlur={handleBlur}
           onKeyDown={handleKeyDown}
           className={cn(
-            'h-11 w-full rounded-lg border bg-card pr-10 pl-3.5 text-[15px] text-foreground shadow-xs transition-[border-color,box-shadow] duration-150 outline-none',
-            'placeholder:text-muted-foreground/55 disabled:cursor-not-allowed disabled:opacity-60',
-            invalid
-              ? 'border-destructive focus:border-destructive focus:ring-3 focus:ring-destructive/15'
-              : 'border-input hover:border-muted-foreground/45 focus:border-primary focus:ring-3 focus:ring-primary/12',
-            className
+            baseClasses,
+            className,
+            invalid && FIELD_INVALID_MIXIN,
+            valid && FIELD_VALID_MIXIN
           )}
         />
 
@@ -255,7 +310,7 @@ export function Input({
         ) : valid ? (
           <CircleCheck
             aria-hidden='true'
-            className='pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-primary'
+            className='pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-success'
           />
         ) : null}
       </div>

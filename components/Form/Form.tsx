@@ -196,7 +196,8 @@ function useKeyedDebounce<Args extends unknown[]>(
 // # Then check these points:
 //
 //   4. The green check can lie. Input shows it for any blurred, non-empty field without an error,
-//      even if validation never ran (say, validateOn={['submit']}).
+//      even if validation never ran (say,validateOn={[]} where validation ONLY happens on submit.).
+
 //
 //   5. Submit trusts the error list. If formatZodErrors drops errors with an empty path (I haven't seen it),
 //       onSubmit could run with data: null. Guard it:

@@ -327,6 +327,7 @@ export function FormDemo() {
         state={state}
         // # Test this.
         // validateOn={['focus']}
+        validateOn={[]} // i.e., just on submit.
       >
         {({ errors: _errors, isSubmitting }) => {
           console.log('isSubmitting from parent', isSubmitting)
