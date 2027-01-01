@@ -17,6 +17,7 @@ import { FormContext } from './FormContext'
 
 import type { FormContextValue } from './FormContext'
 import type {
+  FormAPI,
   ValidateOptions,
   FormattedErrors,
   FormError,
@@ -79,7 +80,7 @@ export type FormProps<Schema extends z.ZodObject = z.ZodObject> = Omit<
   onValidate?: (event: FormValidateEvent) => void
   children?:
     | ReactNode
-    | ((props: { errors: FormattedErrors; submitting: boolean }) => ReactNode)
+    | ((props: { errors: FormattedErrors; isSubmitting: boolean }) => ReactNode)
 }
 
 /* ======================
@@ -182,23 +183,25 @@ function useKeyedDebounce<Args extends unknown[]>(
 ///////////////////////////////////////////////////////////////////////////
 //
 // Todo:
+//
+// # Test various Zod .refine Schema implementations in the demo with and without `when: () => true`
+//
 // # Ask AI to review the api implementation again (point 2)
 // https://claude.ai/chat/41374a3a-e027-3af1-8e70-5e47206c9c37
 // # Then check points 3,4,5
 //
-// # Pass new version in v0 and have it write multiple tests.
+// # Pass new version into v0 and have it write multiple tests.
 //
 // # Review: useFormField()
 //
 // # Review: useKeyedDebounce()
+// # Create independent demos and add tests.
 //
 // # Review: handleSubmit()
 //
 // # Review: stateRef
 //
 // # Review: editCountsRef
-//
-// # Test validateOn prop, and review why 'input' is used as a FormInputEvent
 //
 // # Review: https://ui.nuxt.com/docs/components/form#api
 //
@@ -221,6 +224,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   eagerValidation = false,
   validateOnInputDelay = 300,
   ref,
+
   ...formProps
 }: FormProps<Schema>) => {
   const autoId = useId()
@@ -234,20 +238,24 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // Passed to <form> then used to build the programmatic submit function.
   const internalFormRef = useRef<HTMLFormElement>(null)
 
-  const [submitting, setSubmitting] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   ///////////////////////////////////////////////////////////////////////////
   //
-  // Why submittingRef when we already have `submitting`?
+  // Why isSubmittingRef when we already have `isSubmitting`?
   //
   // setSubmitting(true) doesn't change `submitting` until the next render, so a
   // second submit fired before then would still see `false`. A ref updates
   // immediately. handleSubmit() uses it to block double submits, and notify()
   // uses it to skip validation while a submit is pending.
   //
+  // isSubmittingRef is now also used in conjuction with api.getIsSubmitting().
+  // This is the only reliable way to get the current value from the this component
+  // into the parent through the FormAPI.
+  //
   ///////////////////////////////////////////////////////////////////////////
 
-  const submittingRef = useRef(false)
+  const isSubmittingRef = useRef(false)
 
   // Setter used by notify() function. State passed to contextValue
   const [touchedFields, setTouchedFields] = useState<string[]>([])
@@ -255,7 +263,20 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // Setter used by notify() function. State passed to contextValue
   const [blurredFields, setBlurredFields] = useState<string[]>([])
 
+  ///////////////////////////////////////////////////////////////////////////
+  //
   // Setter used by notify() and handleSubmit(). State passed to contextValue
+  //
+  // "Dirty" conventionally means a value has been modified from some clean baseline.
+  // Libraries disagree on whether changing it back makes it clean again:
+  //
+  //   - Compared by value: React Hook Form, Formik and Final Form treat a field as
+  //     dirty  if it differs from the default, so reverting makes it clean.
+  //
+  //   - Persistent: TanStack Form keeps a field dirty once changed, and offers a
+  //     separate isDefaultValue flag for the value comparison.
+  //
+  ///////////////////////////////////////////////////////////////////////////
   const [dirtyFields, setDirtyFields] = useState<string[]>([])
 
   ///////////////////////////////////////////////////////////////////////////
@@ -365,7 +386,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   //
   //   2. Used by getErrors() below.
   //
-  //   3. Used by the function version of children: children({ errors, submitting })
+  //   3. Used by the function version of children: children({ errors, isSubmitting })
   //
   ///////////////////////////////////////////////////////////////////////////
 
@@ -618,11 +639,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   ====================== */
   // Exposed to consumers through useForm(), but currently not consumed anywhere...
   //
-  // # Worth testing to see what it looks like...
-  // # This is probably something we want to expose through an apiRef.
-  // # Alternatively, we may want something like a resetForm() function.
-  // # that completely wipes touchedFields, blurredFields, dirtyFields,
-  // # errorsObject, validatedFieldsRef, manualErrorKeysRef, etc.
 
   const clearErrors = useCallback(
     (name?: string | string[]) => {
@@ -686,7 +702,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         )
       }
 
-      if (!validateOn?.includes(event) || submittingRef.current) {
+      if (!validateOn?.includes(event) || isSubmittingRef.current) {
         return
       }
 
@@ -736,15 +752,15 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
 
-    if (submittingRef.current) {
+    if (isSubmittingRef.current) {
       return
     }
 
     // Submit validates the whole form, so pending keystroke validations are redundant.
     cancelAllValidation()
 
-    submittingRef.current = true
-    setSubmitting(true)
+    isSubmittingRef.current = true
+    setIsSubmitting(true)
 
     try {
       const result = validate({ trigger: 'submit' })
@@ -769,8 +785,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         )
       )
     } finally {
-      submittingRef.current = false
-      setSubmitting(false)
+      isSubmittingRef.current = false
+      setIsSubmitting(false)
     }
   }
 
@@ -787,6 +803,29 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   }, [])
 
   /* ======================
+          reset()
+  ====================== */
+  // It leaves `state` alone (owned by the parent), along with inputIdsRef (the
+  // fields are still mounted) and `isSubmitting` (a pending submit is still running).
+  //
+  // editCountsRef is deliberately kept. handleSubmit() compares counts from before
+  // and after onSubmit(), so restarting them could make an edit made after a
+  // reset() look unchanged.
+
+  const reset = useCallback(() => {
+    // Cancel pending validations so errors can't reappear after the reset.
+    cancelAllValidation()
+
+    manualErrorKeysRef.current.clear()
+    validatedFieldsRef.current.clear()
+
+    setTouchedFields([])
+    setBlurredFields([])
+    setDirtyFields([])
+    setErrorsObject({})
+  }, [cancelAllValidation])
+
+  /* ======================
         contextValue
   ====================== */
   // A stable contextValue is generally a good practice. However, the Form's children
@@ -797,6 +836,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     () => ({
       blurredFields,
       clearErrors,
+      // # Possibly change to isDirty
       dirty: dirtyFields.length > 0,
       dirtyFields,
       disabled,
@@ -804,7 +844,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       errors,
       formId,
       getErrors,
-      submitting,
+      isSubmitting,
       notify,
 
       registerField,
@@ -822,7 +862,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       errors,
       formId,
       getErrors,
-      submitting,
+      isSubmitting,
       notify,
 
       registerField,
@@ -836,15 +876,28 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
           api
   ====================== */
-  // # Eventually, we'll want to expose a reset() method that
-  // # completely resets touchedFields, blurredFields, dirtyFields, errorsObject, etc.
 
-  const api = {
-    errors: errorsObject,
+  const api: FormAPI = {
+    // Methods:
     setErrors,
     clearErrors,
     validate,
-    submit
+    submit,
+    reset,
+
+    ///////////////////////////////////////////////////////////////////////////
+    //
+    // Properties:
+    //
+    // Why not use isSubmitting state? Because it will be off by a render.
+    // Why not use isSubmitting: submittingRef.current?
+    // Because that also  reads the ref too early.
+    //
+    // Exposing properties to the parent is more complex. It kind of goes against
+    // the React one-way data flow, so if you do it, you have to use refs and ref getters.
+    //
+    ///////////////////////////////////////////////////////////////////////////
+    getIsSubmitting: () => isSubmittingRef.current
   }
 
   /* ======================
@@ -865,7 +918,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     <FormContext.Provider value={contextValue}>
       <form
         {...formProps}
-        aria-busy={submitting || undefined}
+        aria-busy={isSubmitting || undefined}
         id={formId}
         ref={(node) => {
           if (node) {
@@ -898,7 +951,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         onSubmit={handleSubmit}
       >
         {typeof children === 'function'
-          ? children({ errors: errorsObject, submitting })
+          ? children({ errors: errorsObject, isSubmitting })
           : children}
       </form>
     </FormContext.Provider>

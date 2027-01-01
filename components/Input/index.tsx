@@ -52,7 +52,7 @@ export function Input({
         ? field.disabled
         : false
 
-  const isSubmitting = field.submitting ?? false
+  const isSubmitting = field.isSubmitting ?? false
 
   const invalid = Boolean(field.error)
   const valid = !invalid && field.blurred && value.trim().length > 0

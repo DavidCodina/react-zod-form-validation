@@ -54,10 +54,10 @@ export function TracePanel({
   submitted,
   className
 }: TracePanelProps) {
-  const { errors, blurredFields, touchedFields, dirtyFields, submitting } =
+  const { errors, blurredFields, touchedFields, dirtyFields, isSubmitting } =
     useForm()
 
-  const status = submitting
+  const status = isSubmitting
     ? 'running'
     : submitted
       ? 'submitted'
@@ -78,7 +78,7 @@ export function TracePanel({
             aria-hidden='true'
             className={cn(
               'size-4',
-              submitting
+              isSubmitting
                 ? 'animate-pulse text-readout-success'
                 : 'text-readout-muted'
             )}

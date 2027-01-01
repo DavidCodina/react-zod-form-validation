@@ -20,7 +20,7 @@ export type FormContextValue = {
   errors: FormErrorWithId[]
   formId: string
   getErrors: (name?: string | string[]) => FormErrorWithId[]
-  submitting: boolean
+  isSubmitting: boolean
   notify: Notify
 
   registerField: (name: string, id: string) => () => void
@@ -72,7 +72,7 @@ type UseFormFieldReturn = {
   blurred: boolean
   /** Tell the form that this field did something (`input`, `change`, `blur`, `focus`). */
   notify?: Notify
-  submitting: boolean
+  isSubmitting: boolean
 }
 
 const toDomId = (value: string) => value.replace(/[^a-zA-Z0-9_-]+/g, '-')
@@ -113,7 +113,7 @@ export function useFormField({
     error,
     errorId: error ? `${id}-error` : undefined,
     disabled: formContext?.disabled ?? false,
-    submitting: formContext?.submitting ?? false,
+    isSubmitting: formContext?.isSubmitting ?? false,
     blurred: formContext?.blurredFields.includes(name) ?? false,
     notify: formContext?.notify
   }

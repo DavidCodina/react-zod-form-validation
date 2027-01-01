@@ -10,7 +10,6 @@ import { TracePanel, type TraceEntry } from './TracePanel'
 
 import type {
   // FormSubmitEvent,
-
   // FormAPI,
   FormElement,
   FormValidateEvent
@@ -86,7 +85,7 @@ export function FormDemo() {
 
   const [state, setState] = useState<UserSchemaInput>(initialValues)
   // ! const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  // ! const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState<UserSchemaInput | null>(null)
   const [trace, setTrace] = useState<TraceEntry[]>([])
 
@@ -142,10 +141,9 @@ export function FormDemo() {
 
   useEffect(() => {
     if (formRef.current) {
-      const form = formRef.current
-
-      const api = form.api
-      console.log(api)
+      // const form = formRef.current
+      // const api = form.api
+      // console.log(api)
     } else {
       console.log('Could not find the Form API!')
     }
@@ -166,22 +164,26 @@ export function FormDemo() {
             const form = formRef.current
             if (!form || !form.api) return
 
-            const errors = form.api.errors
+            // const errors = form.api.errors
 
             // # This is a little clunky, but it works for now.
-            form.api.setErrors([
-              ...Object.entries(errors).map(([name, message]) => ({
-                name,
-                message
-              })),
-              {
-                name: 'firstName',
-                message: 'That name sucks!'
-              }
-            ])
+            form.api.setErrors(
+              [
+                // ...Object.entries(errors).map(([name, message]) => ({
+                //   name,
+                //   message
+                // })),
+                {
+                  name: 'firstName',
+                  message: 'That name sucks!'
+                }
+              ],
+              // If you don't specify which errors you're setting, it will wipe all the other errors.
+              'firstName'
+            )
           }}
         >
-          Set Errors
+          Set firstName Error
         </button>
 
         <button
@@ -228,6 +230,22 @@ export function FormDemo() {
         >
           Submit
         </button>
+
+        <button
+          className={buttonClasses}
+          onClick={() => {
+            const form = formRef.current
+            if (!form || !form.api) return
+
+            form.api.reset()
+
+            setTimeout(() => {
+              setState(initialValues)
+            }, 1000)
+          }}
+        >
+          Reset
+        </button>
       </div>
     )
   }
@@ -241,7 +259,7 @@ export function FormDemo() {
       <Form
         ref={formRef}
         className='flex flex-wrap gap-6'
-        disabled={isSubmitting}
+        disabled={formRef.current?.api.getIsSubmitting()}
         // ` eagerValidation={hasAttemptedSubmit}
         // When does this happen?
         onError={(formErrorEvent) => {
@@ -249,18 +267,19 @@ export function FormDemo() {
         }}
         // This ONLY runs if validation passes.
         onSubmit={async (formSubmitEvent) => {
-          console.log('onSubmit formSubmitEvent', formSubmitEvent)
           const { data, event: _event } = formSubmitEvent
 
-          if (isSubmitting) return
-          setIsSubmitting(true)
+          // This isn't actually necessary because Form already does this internally.
+          // if (formRef.current?.api.getIsSubmitting()) {
+          //   console.log('The form is currently submitting...')
+          //   return
+          // }
 
           try {
             // Stand-in for a network request so the loading state is visible.
-            await new Promise((resolve) => setTimeout(resolve, 1500))
+            await new Promise((resolve) => setTimeout(resolve, 1000 * 5))
             setSubmitted(data)
           } finally {
-            setIsSubmitting(false)
           }
         }}
         ///////////////////////////////////////////////////////////////////////////
@@ -301,76 +320,90 @@ export function FormDemo() {
         // # Test this.
         // validateOn={['focus']}
       >
-        <div className='flex-1 min-w-80'>
-          <section
-            aria-labelledby='demo-form-title'
-            className='rounded-2xl border bg-card text-card-foreground shadow-sm shadow-primary/5 p-6 space-y-6'
-          >
-            <Input
-              id='firstName-id'
-              name='firstName'
-              label='First name'
-              placeholder='Ada'
-              autoComplete='given-name'
-              value={state.firstName}
-              onValueChange={(value) => updateField('firstName', value)}
-            />
+        {({ errors: _errors, isSubmitting }) => {
+          console.log('isSubmitting from parent', isSubmitting)
+          return (
+            <>
+              <div className='flex-1 min-w-80'>
+                <section
+                  aria-labelledby='demo-form-title'
+                  className='rounded-2xl border bg-card text-card-foreground shadow-sm shadow-primary/5 p-6 space-y-6'
+                >
+                  <Input
+                    id='firstName-id'
+                    name='firstName'
+                    label='First name'
+                    placeholder='Ada'
+                    autoComplete='given-name'
+                    value={state.firstName}
+                    onValueChange={(value) => updateField('firstName', value)}
+                  />
 
-            <Input
-              id='lastName-id'
-              name='lastName'
-              label='Last name'
-              placeholder='Lovelace'
-              autoComplete='family-name'
-              value={state.lastName}
-              onValueChange={(value) => updateField('lastName', value)}
-            />
+                  <Input
+                    id='lastName-id'
+                    name='lastName'
+                    label='Last name'
+                    placeholder='Lovelace'
+                    autoComplete='family-name'
+                    value={state.lastName}
+                    onValueChange={(value) => updateField('lastName', value)}
+                  />
 
-            {/* ✅ Changed: added the password fields. */}
-            <Input
-              id='password-id'
-              name='password'
-              // type='password'
-              label='Password'
-              autoComplete='new-password'
-              value={state.password}
-              onValueChange={(value) => updateField('password', value)}
-            />
+                  {/* ✅ Changed: added the password fields. */}
+                  <Input
+                    id='password-id'
+                    name='password'
+                    // type='password'
+                    label='Password'
+                    autoComplete='new-password'
+                    value={state.password}
+                    onValueChange={(value) => updateField('password', value)}
+                  />
 
-            <Input
-              id='confirmPassword-id'
-              name='confirmPassword'
-              // type='password'
-              label='Confirm password'
-              autoComplete='new-password'
-              value={state.confirmPassword}
-              onValueChange={(value) => updateField('confirmPassword', value)}
-            />
+                  <Input
+                    id='confirmPassword-id'
+                    name='confirmPassword'
+                    // type='password'
+                    label='Confirm password'
+                    autoComplete='new-password'
+                    value={state.confirmPassword}
+                    onValueChange={(value) =>
+                      updateField('confirmPassword', value)
+                    }
+                  />
 
-            <button
-              type='submit'
-              disabled={isSubmitting}
-              className='flex uppercase w-full h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-70'
-            >
-              {isSubmitting ? (
-                <LoaderCircle
-                  aria-hidden='true'
-                  className='size-4 animate-spin'
+                  <button
+                    type='submit'
+                    disabled={isSubmitting}
+                    className='flex uppercase w-full h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-70'
+                  >
+                    {isSubmitting ? (
+                      <LoaderCircle
+                        aria-hidden='true'
+                        className='size-4 animate-spin'
+                      />
+                    ) : null}
+                    {isSubmitting ? 'Submitting…' : 'Submit'}
+                  </button>
+                </section>
+              </div>
+
+              <div className='flex-2 min-w-80'>
+                {/* This must be inside Form because internally it uses  useForm(). */}
+                <TracePanel
+                  fields={[
+                    'firstName',
+                    'lastName',
+                    'password',
+                    'confirmPassword'
+                  ]}
+                  trace={trace}
+                  submitted={submitted}
                 />
-              ) : null}
-              {isSubmitting ? 'Submitting…' : 'Submit'}
-            </button>
-          </section>
-        </div>
-
-        <div className='flex-2 min-w-80'>
-          {/* This must be inside Form because internally it uses  useForm(). */}
-          <TracePanel
-            fields={['firstName', 'lastName', 'password', 'confirmPassword']}
-            trace={trace}
-            submitted={submitted}
-          />
-        </div>
+              </div>
+            </>
+          )
+        }}
       </Form>
     )
   }

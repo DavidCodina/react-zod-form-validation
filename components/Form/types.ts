@@ -70,11 +70,18 @@ export type FormState<S extends z.ZodType> = NonNullable<
 ====================== */
 
 export type FormAPI = {
-  errors: FormattedErrors
+  // Methods
   setErrors: (nextErrors: FormError[], name?: string | string[]) => void
   clearErrors: (name?: string | string[] | undefined) => void
   validate: (options?: ValidateOptions) => ValidateResult
   submit: () => void
+  reset: () => void
+
+  // Properties
+  getIsSubmitting: () => boolean
+  // isErrors: boolean
+  // errors: FormattedErrors
+  // isDirty: boolean
 }
 
 export type FormElement = HTMLFormElement & {
