@@ -13,7 +13,7 @@ type Notify = (event: FormInputEvent, name: string) => void
 export type FormContextValue = {
   blurredFields: string[]
   clearErrors: (name?: string | string[]) => void
-  dirty: boolean
+  isDirty: boolean
   dirtyFields: string[]
   disabled: boolean
 

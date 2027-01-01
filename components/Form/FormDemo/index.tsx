@@ -269,16 +269,24 @@ export function FormDemo() {
         onSubmit={async (formSubmitEvent) => {
           const { data, event: _event } = formSubmitEvent
 
+          ///////////////////////////////////////////////////////////////////////////
+          //
           // This isn't actually necessary because Form already does this internally.
-          // if (formRef.current?.api.getIsSubmitting()) {
-          //   console.log('The form is currently submitting...')
-          //   return
-          // }
+          //
+          //   if (formRef.current?.api.getIsSubmitting()) {
+          //     console.log('The form is currently submitting...')
+          //     return
+          //   }
+          //
+          ///////////////////////////////////////////////////////////////////////////
 
           try {
             // Stand-in for a network request so the loading state is visible.
             await new Promise((resolve) => setTimeout(resolve, 1000 * 5))
             setSubmitted(data)
+
+            setState(initialValues)
+            formRef.current?.api.clearErrors()
           } finally {
           }
         }}
@@ -349,7 +357,6 @@ export function FormDemo() {
                     onValueChange={(value) => updateField('lastName', value)}
                   />
 
-                  {/* ✅ Changed: added the password fields. */}
                   <Input
                     id='password-id'
                     name='password'

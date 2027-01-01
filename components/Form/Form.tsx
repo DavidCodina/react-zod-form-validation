@@ -80,7 +80,14 @@ export type FormProps<Schema extends z.ZodObject = z.ZodObject> = Omit<
   onValidate?: (event: FormValidateEvent) => void
   children?:
     | ReactNode
-    | ((props: { errors: FormattedErrors; isSubmitting: boolean }) => ReactNode)
+    | ((props: {
+        errors: FormattedErrors
+
+        isErrors: boolean
+        isDirty: boolean
+
+        isSubmitting: boolean
+      }) => ReactNode)
 }
 
 /* ======================
@@ -186,9 +193,13 @@ function useKeyedDebounce<Args extends unknown[]>(
 //
 // # Test various Zod .refine Schema implementations in the demo with and without `when: () => true`
 //
-// # Ask AI to review the api implementation again (point 2)
-// https://claude.ai/chat/41374a3a-e027-3af1-8e70-5e47206c9c37
-// # Then check points 3,4,5
+// # Then check these points:
+//
+//   4. The green check can lie. Input shows it for any blurred, non-empty field without an error,
+//      even if validation never ran (say, validateOn={['submit']}).
+//
+//   5. Submit trusts the error list. If formatZodErrors drops errors with an empty path (I haven't seen it),
+//       onSubmit could run with data: null. Guard it:
 //
 // # Pass new version into v0 and have it write multiple tests.
 //
@@ -214,7 +225,8 @@ function useKeyedDebounce<Args extends unknown[]>(
 export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   id,
   children,
-  disabled = false,
+  // # Could also add to functions here.
+  disabled = false, // Applied to contextValue, not <form>
   schema,
   state,
   onValidate,
@@ -836,8 +848,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     () => ({
       blurredFields,
       clearErrors,
-      // # Possibly change to isDirty
-      dirty: dirtyFields.length > 0,
+
+      isDirty: dirtyFields.length > 0,
       dirtyFields,
       disabled,
 
@@ -891,10 +903,15 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     //
     // Why not use isSubmitting state? Because it will be off by a render.
     // Why not use isSubmitting: submittingRef.current?
-    // Because that also  reads the ref too early.
+    // Because that also reads the ref too early.
     //
-    // Exposing properties to the parent is more complex. It kind of goes against
-    // the React one-way data flow, so if you do it, you have to use refs and ref getters.
+    // Exposing properties to the parent through the api is more complex because
+    // of the risk of data being stale (i.e., off by a render). If you do it,
+    // you have to use refs and ref getters.
+    //
+    // The easier alternative in many cases is passing the data back out through
+    // a render prop, i.e., children({ ... }). If you only need the data to show
+    // different JSX in the UI, then this is a much more reliable approach.
     //
     ///////////////////////////////////////////////////////////////////////////
     getIsSubmitting: () => isSubmittingRef.current
@@ -951,7 +968,12 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         onSubmit={handleSubmit}
       >
         {typeof children === 'function'
-          ? children({ errors: errorsObject, isSubmitting })
+          ? children({
+              errors: errorsObject,
+              isErrors: Object.keys(errors).length > 0,
+              isDirty: dirtyFields.length > 0,
+              isSubmitting
+            })
           : children}
       </form>
     </FormContext.Provider>
