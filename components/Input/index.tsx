@@ -55,8 +55,6 @@ disabled:cursor-not-allowed
 disabled:opacity-65
 `
 
-// h-11 pr-10 pl-3.5
-// shadow-xs
 const baseClasses = `
 flex bg-card
 w-full min-w-0 
@@ -111,8 +109,8 @@ export function Input({
   const isSubmitting = field.isSubmitting ?? false
 
   const invalid = Boolean(field.error)
-  // ! This last part seemed presumptuous, so I removed it: && value.trim().length > 0
-  const valid = !invalid && field.blurred
+
+  const valid = !invalid && field.blurred && field.validated
 
   const describedBy =
     [inputProps['aria-describedby'], field.errorId].filter(Boolean).join(' ') ||

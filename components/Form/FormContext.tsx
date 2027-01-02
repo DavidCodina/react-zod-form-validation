@@ -28,6 +28,8 @@ export type FormContextValue = {
   submit: () => void
   touchedFields: string[]
   validate: (options?: { name?: string | string[] }) => ValidateResult
+  // * New................................................
+  validatedFields: string[]
 }
 
 /* ========================================================================
@@ -70,6 +72,10 @@ type UseFormFieldReturn = {
   disabled: boolean
   /** True once the field has been blurred at least once. */
   blurred: boolean
+  // * New................................................
+  // ✅ Changed: Added validated.
+  /** True if validation has run and no unvalidated edit has happened since. */
+  validated: boolean
   /** Tell the form that this field did something (`input`, `change`, `blur`, `focus`). */
   notify?: Notify
   isSubmitting: boolean
@@ -115,6 +121,9 @@ export function useFormField({
     disabled: formContext?.disabled ?? false,
     isSubmitting: formContext?.isSubmitting ?? false,
     blurred: formContext?.blurredFields.includes(name) ?? false,
+    // * New................................................
+    // ✅ Changed: Return validated. Outside a <Form> it's false.
+    validated: formContext?.validatedFields.includes(name) ?? false,
     notify: formContext?.notify
   }
 }

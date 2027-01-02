@@ -129,6 +129,23 @@ function hasSameErrors(first: FormattedErrors, second: FormattedErrors) {
   return firstKeys.every((key) => first[key] === second[key])
 }
 
+// Added getValue() and PENDING for the green check.
+/** Reads a dot path, such as 'address.zip', from the form state. */
+function getValue(source: unknown, path: string): unknown {
+  return path
+    .split('.')
+    .reduce<unknown>(
+      (value, key) =>
+        value && typeof value === 'object'
+          ? (value as Record<string, unknown>)[key]
+          : undefined,
+      source
+    )
+}
+
+/** Stands in for the validated value while a keystroke validation is waiting. */
+const PENDING = Symbol('pending')
+
 /* ======================
         Hooks
 ====================== */
@@ -189,18 +206,25 @@ function useKeyedDebounce<Args extends unknown[]>(
 ======================================================================== */
 ///////////////////////////////////////////////////////////////////////////
 //
+// # Primary Todo: Continue with this chat: https://claude.ai/chat/f919ad4b-d8cd-3a9b-9212-a0ddae80342c
+//
+// Limits worth knowing, none of which I'd fix now:
+//
+//   - Async rules won't work. validate() uses safeParse(), which throws on an async .refine(). Use setErrors() for server checks.
+//   - Server errors don't block submit by themselves. If the schema passes, onSubmit runs, so your server has to check again.
+//   - Errors can lag behind code changes until the next validation.
+//
+// My main concern is maintenance. Each field's status is spread over several pieces of state, and validate(), setErrors(),
+// clearErrors(), reset() and the unmount cleanup all have to keep them in step. This bug came from exactly that.
+// Your "write tests" todo is what I'd do next, before adding any features.
+//
+///////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////
+//
 // Todo:
 //
 // # Test various Zod .refine Schema implementations in the demo with and without `when: () => true`
-//
-// # Then check these points:
-//
-//   4. The green check can lie. Input shows it for any blurred, non-empty field without an error,
-//      even if validation never ran (say,validateOn={[]} where validation ONLY happens on submit.).
-
-//
-//   5. Submit trusts the error list. If formatZodErrors drops errors with an empty path (I haven't seen it),
-//       onSubmit could run with data: null. Guard it:
 //
 // # Pass new version into v0 and have it write multiple tests.
 //
@@ -310,9 +334,28 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   // (e.g. from a server), so validating a different field doesn't throw them away.
   const manualErrorKeysRef = useRef(new Set<string>())
 
+  // Store the value each field had when it was last validated.
+  const [validatedValues, setValidatedValues] = useState<
+    Record<string, unknown>
+  >({})
+
+  // validatedFields is now worked out from validatedValues.
+  // A field counts only while it still holds the value that was validated.
+  const validatedFields = useMemo(
+    () =>
+      Object.keys(validatedValues).filter(
+        (name) =>
+          validatedValues[name] === PENDING ||
+          Object.is(validatedValues[name], getValue(state, name))
+      ),
+    [validatedValues, state]
+  )
+
+  // The ref answers "has this field EVER been validated?" (since the last reset() or clearErrors()).
   // Fields that have been validated at least once. Their errors stay
   // live, whichever field triggers the next run.
-  const validatedFieldsRef = useRef(new Set<string>())
+
+  const everValidatedFieldsRef = useRef(new Set<string>())
 
   ///////////////////////////////////////////////////////////////////////////
   //
@@ -476,9 +519,25 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       ]
 
       for (const name of validatedNow) {
-        validatedFieldsRef.current.add(name)
+        everValidatedFieldsRef.current.add(name)
       }
-      const liveNames = Array.from(validatedFieldsRef.current)
+
+      const liveNames = Array.from(everValidatedFieldsRef.current)
+
+      // Record the values that were just validated.
+      const snapshot = validatedNow.map(
+        (name) => [name, getValue(stateRef.current, name)] as const
+      )
+
+      setValidatedValues((previous) => {
+        const isSame = snapshot.every(
+          ([name, value]) =>
+            name in previous && Object.is(previous[name], value)
+        )
+        return isSame
+          ? previous
+          : { ...previous, ...Object.fromEntries(snapshot) }
+      })
 
       for (const key of Array.from(manualErrorKeysRef.current)) {
         if (matchesNames(key, namesArray))
@@ -599,6 +658,33 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
 
           // Don't validate a field that has been removed.
           cancelValidation(name)
+
+          // A removed field's validation result is no longer current,
+          // so a remounted field doesn't start out with a green check.
+          // Forget the validated value.
+          setValidatedValues((previous) => {
+            if (!(name in previous)) return previous
+            const next = { ...previous }
+            delete next[name]
+            return next
+          })
+
+          // Also forget the field's error, so it remounts neutral.
+          manualErrorKeysRef.current.delete(name)
+          everValidatedFieldsRef.current.delete(name)
+          setBlurredFields((previous) =>
+            previous.filter((field) => field !== name)
+          )
+          //  A removed field is no longer touched either.
+          setTouchedFields((previous) =>
+            previous.filter((field) => field !== name)
+          )
+          setErrorsObject((previous) => {
+            if (!(name in previous)) return previous
+            const next = { ...previous }
+            delete next[name]
+            return next
+          })
         }
       }
     },
@@ -618,10 +704,21 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       // Cancel pending validations so they can't overwrite these errors.
       cancelValidationWhere((key) => matchesNames(key, names))
 
+      // A cancelled run never replaces PENDING, which would leave the
+      // field green whatever its value. Forget those results instead.
+      setValidatedValues((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(
+            ([key, value]) => value !== PENDING || !matchesNames(key, names)
+          )
+        )
+      )
+
       // Record which errors were set manually.
       for (const key of Array.from(manualErrorKeysRef.current)) {
         if (matchesNames(key, names)) manualErrorKeysRef.current.delete(key)
       }
+
       for (const error of nextErrors) {
         if (matchesNames(error.name, names))
           manualErrorKeysRef.current.add(error.name)
@@ -651,7 +748,6 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         clearErrors()
   ====================== */
   // Exposed to consumers through useForm(), but currently not consumed anywhere...
-  //
 
   const clearErrors = useCallback(
     (name?: string | string[]) => {
@@ -666,9 +762,16 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
 
       // Cleared fields are no longer live, so validating another field
       // won't bring their errors back.
-      for (const key of Array.from(validatedFieldsRef.current)) {
-        if (matchesNames(key, names)) validatedFieldsRef.current.delete(key)
+      for (const key of Array.from(everValidatedFieldsRef.current)) {
+        if (matchesNames(key, names)) everValidatedFieldsRef.current.delete(key)
       }
+
+      // Cleared fields also lose their green check (i.e., success status).
+      setValidatedValues((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(([key]) => !matchesNames(key, names))
+        )
+      )
 
       if (!names) {
         setErrorsObject({})
@@ -715,7 +818,24 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         )
       }
 
-      if (!validateOn?.includes(event) || isSubmittingRef.current) {
+      // An edit makes this field's server error replaceable.
+      // This runs even when 'input' isn't in validateOn.
+      if (event === 'input') {
+        for (const key of Array.from(manualErrorKeysRef.current)) {
+          if (matchesNames(key, [name])) manualErrorKeysRef.current.delete(key)
+        }
+      }
+
+      // Changed: Without an edit, a server error stays.
+      const hasServerError = Array.from(manualErrorKeysRef.current).some(
+        (key) => matchesNames(key, [name])
+      )
+
+      if (
+        !validateOn.includes(event) ||
+        isSubmittingRef.current ||
+        hasServerError
+      ) {
         return
       }
 
@@ -725,10 +845,16 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
         if (
           !eagerValidation &&
           !blurredFields.includes(name) &&
-          !validatedFieldsRef.current.has(name)
+          !everValidatedFieldsRef.current.has(name)
         ) {
           return
         }
+
+        // Keep the current check until the debounced run finishes,
+        // so it doesn't flicker on every keystroke.
+        setValidatedValues((previous) =>
+          name in previous ? { ...previous, [name]: PENDING } : previous
+        )
 
         scheduleValidation(name, validateOnInputDelay, 'input')
         return
@@ -818,6 +944,7 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
   /* ======================
           reset()
   ====================== */
+
   // It leaves `state` alone (owned by the parent), along with inputIdsRef (the
   // fields are still mounted) and `isSubmitting` (a pending submit is still running).
   //
@@ -830,11 +957,12 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
     cancelAllValidation()
 
     manualErrorKeysRef.current.clear()
-    validatedFieldsRef.current.clear()
+    everValidatedFieldsRef.current.clear()
 
     setTouchedFields([])
     setBlurredFields([])
     setDirtyFields([])
+    setValidatedValues({})
     setErrorsObject({})
   }, [cancelAllValidation])
 
@@ -864,7 +992,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       setErrors,
       submit,
       touchedFields,
-      validate
+      validate,
+      validatedFields
     }),
     [
       blurredFields,
@@ -882,7 +1011,8 @@ export const Form = <Schema extends z.ZodObject = z.ZodObject>({
       setErrors,
       submit,
       touchedFields,
-      validate
+      validate,
+      validatedFields
     ]
   )
 

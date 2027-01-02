@@ -91,6 +91,8 @@ export function FormDemo() {
 
   const nextTraceId = useRef(0)
 
+  const [showLastName, setShowLastName] = useState(true)
+
   /* ======================
           Zod
   ====================== */
@@ -246,6 +248,29 @@ export function FormDemo() {
         >
           Reset
         </button>
+
+        <button
+          className={buttonClasses}
+          type='button'
+          onClick={() => {
+            setShowLastName((show) => !show)
+            if (showLastName) {
+              updateField('lastName', '')
+            }
+          }}
+        >
+          Toggle lastName
+        </button>
+
+        <button
+          className={buttonClasses}
+          type='button'
+          onClick={() => {
+            updateField('firstName', 'Fred')
+          }}
+        >
+          Update firstName
+        </button>
       </div>
     )
   }
@@ -314,7 +339,6 @@ export function FormDemo() {
         // Todo: just log the event to see what it gives us
         // # onValidate={(event: FormValidateEvent) => { console.log(event) }
         onValidate={(event: FormValidateEvent) => {
-          // console.log('event:', event)
           nextTraceId.current += 1
           const entry: TraceEntry = {
             ...event,
@@ -325,12 +349,10 @@ export function FormDemo() {
         }}
         schema={UserSchema}
         state={state}
-        // # Test this.
-        // validateOn={['focus']}
-        validateOn={[]} // i.e., just on submit.
+        // validateOn={['blur']}
+        // ` validateOn={[]} // i.e., just on submit.
       >
         {({ errors: _errors, isSubmitting }) => {
-          console.log('isSubmitting from parent', isSubmitting)
           return (
             <>
               <div className='flex-1 min-w-80'>
@@ -348,15 +370,17 @@ export function FormDemo() {
                     onValueChange={(value) => updateField('firstName', value)}
                   />
 
-                  <Input
-                    id='lastName-id'
-                    name='lastName'
-                    label='Last name'
-                    placeholder='Lovelace'
-                    autoComplete='family-name'
-                    value={state.lastName}
-                    onValueChange={(value) => updateField('lastName', value)}
-                  />
+                  {showLastName && (
+                    <Input
+                      id='lastName-id'
+                      name='lastName'
+                      label='Last name'
+                      placeholder='Lovelace'
+                      autoComplete='family-name'
+                      value={state.lastName}
+                      onValueChange={(value) => updateField('lastName', value)}
+                    />
+                  )}
 
                   <Input
                     id='password-id'
